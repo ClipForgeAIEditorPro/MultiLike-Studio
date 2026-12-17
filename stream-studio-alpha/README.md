@@ -1,0 +1,29 @@
+# Streaming Studio — laboratorio 0.1 (nombre provisional)
+
+Primer bloque real de un estudio distribuido Windows → Android. No es todavía un estudio de emisión: la app Android recibe vídeo local, no tiene salida RTMP, editor ni multistream. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+
+## Prueba de extremo a extremo por USB
+
+1. Descomprime el ZIP. En Windows crea `windows/tools/`. Coloca `ffmpeg.exe` (build Windows con ddagrab y h264_qsv), `mediamtx.exe` (versión 1.x que use rtspTransports) y los archivos de platform-tools, incluido adb.exe y sus DLL, en esa carpeta; también se admiten herramientas ya instaladas en PATH. Conserva las licencias de los componentes. Fuentes oficiales: https://ffmpeg.org/download.html , https://github.com/bluenviron/mediamtx/releases , https://developer.android.com/tools/releases/platform-tools . No se incluyen binarios de terceros.
+2. Compila el APK mediante el workflow de GitHub incluido, o abre `android` en Android Studio con JDK 17, SDK 35 y Gradle 8.9. En la terminal de Android Studio: `gradle :app:assembleDebug` si Gradle está instalado; también puedes generar el APK desde el IDE. Ruta: `android/app/build/outputs/apk/debug/app-debug.apk`. El proyecto no incluye Gradle Wrapper: Codex puede generarlo con `gradle wrapper --gradle-version 8.9`.
+3. Instala el APK de depuración en tu Motorola. Activa depuración USB y autoriza únicamente tu laptop. Conecta un cable de datos. No abras una transmisión pública todavía.
+4. En una terminal CMD dentro de `windows`, ejecuta `INICIAR.cmd -Capture test -Software`. Genera barras y un tono de prueba, sin capturar el escritorio. En Android pulsa Conectar. La dirección local ya está configurada. Debes ver la imagen y oír el tono. Pulsa Detener y Ctrl+C en Windows.
+5. Ejecuta `INICIAR.cmd` para Desktop Duplication + Intel Quick Sync a 720p30. Abre primero un juego de prueba no sensible. La captura del escritorio incluye toda la pantalla seleccionada; evita mostrar datos privados. Si falla, conserva los registros antes de probar alternativas.
+6. Si falla la captura D3D11, prueba `INICIAR.cmd -Capture gdi`. Es una ruta diagnóstica de mayor carga, no el motor definitivo. Si falla QSV, prueba el patrón `INICIAR.cmd -Capture test -Software` para aislar la red; no uses software como configuración de juego habitual.
+7. Opcionales: `-Monitor 1` (solo dup), `-Height 1080`, `-Fps 60`. Para enumerar entradas de audio DirectShow: `ffmpeg -list_devices true -f dshow -i dummy`. Usa `-AudioDevice "nombre exacto"` para un micrófono o una entrada Stereo Mix existente. Audio de sistema mediante WASAPI loopback aún pendiente; no se promete sonido de juego en esta versión.
+8. Si Ctrl+C no limpió el servidor, cierra únicamente el proceso mediamtx iniciado por esta prueba, y ejecuta `adb reverse --remove tcp:8554`. No abras puertos ni configures redirección del router.
+
+## Diagnóstico
+
+Comparar FPS del juego y CPU/GPU (incluye Video Encode) del Administrador de tareas antes y durante la captura. Registrar resolución, fps y velocidad que informa FFmpeg; Android informa decodificador y fotogramas descartados notificados por Media3. No son mediciones de latencia ni FPS de presentación Android. Para medir retraso, mostrar un cronómetro en Windows y fotografiar ambas pantallas a la vez. Conservar `windows/logs/capture.log`, `server.log`, `server-error.log`. No compartir claves ni ventanas sensibles.
+
+## Arquitectura de producto
+
+- Windows: agente nativo WGC/Direct3D11 + QSV + WASAPI y editor Qt Widgets, con vista previa desactivable. El laboratorio usa FFmpeg/MediaMTX provisionales; su conversión D3D11→CPU→QSV implica copias y todavía no cumple la meta de consumo mínimo.
+- Android: Kotlin, MediaCodec con superficies, EGL/OpenGL ES para composición, RootEncoder o clientes RTMP revisados para salidas. Media3 es receptor de diagnóstico, no el futuro motor de composición. Dos lienzos independientes con fuentes compartidas; codificación por formato/perfil compatible; una cola acotada por destino.
+- Android guarda el proyecto maestro. Windows envía comandos de edición por canal autenticado y recibe revisiones/confirmaciones, separado del transporte A/V. Recursos locales importados se copian al teléfono; cambios atómicos y persistentes. En caso de perder Windows, conservar la escena y marcar fuente sin señal; cerrar solo el editor no debe parar el capturador.
+- TikTok vertical mediante Restream autorizado; horizontal directo a YouTube, Kick, Twitch. No eludir permisos. No publicar sin confirmación. Ningún servidor de nube propio obligatorio.
+
+## Estado verificable
+
+El código fuente y los archivos de compilación existen. El entorno de creación es Linux, sin Windows ni SDK Android/Gradle. No se ha compilado el APK ni probado la captura real, QSV, USB, recepción o carga térmica del Motorola. Ver `VALIDACION.md` para las pruebas realmente ejecutadas. No interpretar este paquete como una aplicación terminada.

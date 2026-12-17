@@ -1,0 +1,6 @@
+android/.gradle/
+android/local.properties
+**/build/
+windows/tools/
+windows/logs/
+*.apk
