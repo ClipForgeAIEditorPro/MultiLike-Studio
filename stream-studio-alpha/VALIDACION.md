@@ -37,3 +37,13 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Añadido `FOREGROUND_SERVICE_MEDIA_PROJECTION` y tipo `mediaProjection` al servicio.
 - Versión Android configurada en `0.5.0-lab` (`versionCode 5`).
 - `Android lab APK`, ejecución 50384834318, commit `781bbdc`: `:app:testDebugUnitTest`, `:app:assembleDebug` con R8 y publicación del artefacto `studio-lab-apk` completados correctamente. APK generado y verificado localmente como paquete ZIP válido. La compilación no sustituye la prueba física: siguen pendientes permiso real, selección app/pantalla, orientación, retorno a cámara, parada desde el control de Android y recepción RTMP en el Motorola.
+
+ 
+## 0.6 — mezcla de audio interno + micrófono
+- En Android 10+ la captura de pantalla crea `MixAudioSource` de RootEncoder con la misma sesión MediaProjection y combina `USAGE_MEDIA`, `USAGE_GAME` y `USAGE_UNKNOWN` con el micrófono.
+- La integración de audio es tolerante a fallos: si el origen mixto no se crea o la política de la app de origen bloquea playback capture, la imagen de pantalla continúa y se conserva la entrada del micrófono.
+- Al volver a cámara, detener desde el estudio/notificación o recibir la revocación del sistema, el servicio cambia la fuente de audio de vuelta al micrófono antes de liberar la proyección.
+- El estado del estudio distingue pantalla + juego + micrófono de pantalla + micrófono.
+- Preparación AAC usa cancelación de eco y supresión de ruido activadas, recomendadas por RootEncoder para `MixAudioSource`.
+- Versión Android configurada en `0.6.0-lab` (`versionCode 6`).
+- CI de este commit pendiente. Pruebas físicas pendientes: juego con AudioPlaybackCapture permitido y bloqueado, juego con micrófono ocupado, balance/recorte de audio, rotación y revocación de MediaProjection en Motorola Android 16.
