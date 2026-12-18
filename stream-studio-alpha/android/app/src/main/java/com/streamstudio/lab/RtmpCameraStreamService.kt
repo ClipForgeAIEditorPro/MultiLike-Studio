@@ -234,6 +234,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val acquiredProjection = manager.getMediaProjection(resultCode, resultData)
             projection = acquiredProjection
+            activeProjection = acquiredProjection
             val serviceCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     mainHandler.post { handleProjectionStopped() }
@@ -284,13 +285,50 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             publishCaptureSourceChanged()
             publishStreamState()
         } catch (_: SecurityException) {
-            projection?.stop()
-            if (wasForeground) promoteToForeground(screenCapture = false) else stopForegroundSession()
+            cleanupFailedScreenCapture(projection, wasForeground)
             publishStatus("Android rechazó el permiso o la sesión de captura.", UiState.ERROR)
         } catch (_: Exception) {
-            projection?.stop()
-            if (wasForeground) promoteToForeground(screenCapture = false) else stopForegroundSession()
+            cleanupFailedScreenCapture(projection, wasForeground)
             publishStatus("No se pudo iniciar la captura de pantalla. Vuelve a intentarlo.", UiState.ERROR)
+        }
+    }
+
+    private fun cleanupFailedScreenCapture(projection: MediaProjection?, wasForeground: Boolean) {
+        val current = stream
+        try {
+            if (usingMixedAudio) current?.changeAudioSource(MicrophoneSource())
+            if (usingScreenCapture && current != null) {
+                val camera = Camera2Source(applicationContext)
+                current.changeVideoSource(camera)
+                cameraSource = camera
+            }
+        } catch (_: Exception) {
+            try {
+                current?.release()
+            } catch (_: Exception) {
+                // Keep failed capture setup cleanup best-effort.
+            }
+            stream = null
+            rtmpStreamClient = null
+            cameraSource = null
+            prepared = false
+        } finally {
+            if (activeProjection != null || serviceProjectionCallback != null) {
+                clearProjectionState(stopProjection = true)
+            } else {
+                try {
+                    projection?.stop()
+                } catch (_: Exception) {
+                    // The token may already have been revoked.
+                }
+                screenSource = null
+                mixAudioSource = null
+                usingScreenCapture = false
+                usingMixedAudio = false
+                publishCaptureSourceChanged()
+            }
+            if (wasForeground) promoteToForeground(screenCapture = false)
+            else stopForegroundSession()
         }
     }
 
@@ -492,17 +530,9 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             current.startStream(endpoint)
             publishStreamState()
         } catch (_: SecurityException) {
-            reconnectAllowed = false
-            terminalConnectionFailure = true
-            publishStatus("Android bloqueó el acceso a cámara o micrófono.", UiState.ERROR)
-            stopForegroundSession()
-            stopSelf()
+            finishAfterReconnectFailure("Android bloqueó el acceso a cámara o micrófono.")
         } catch (_: Exception) {
-            reconnectAllowed = false
-            terminalConnectionFailure = true
-            publishStatus("No se pudo iniciar la emisión. Revisa el destino y el perfil.", UiState.ERROR)
-            stopForegroundSession()
-            stopSelf()
+            finishAfterReconnectFailure("No se pudo iniciar la emisión. Revisa el destino y el perfil.")
         }
     }
 
@@ -600,6 +630,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun stopAndRelease() {
         reconnectAllowed = false
         terminalConnectionFailure = false
+        terminalFailureMessage = null
         reconnectAttempts = 0
         val current = stream
         val previewWasAttached = studioVisible && current?.isOnPreview == true
@@ -796,6 +827,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             // The system may destroy the process while an encoder is shutting down.
         }
         stream = null
+        rtmpStreamClient = null
+        reconnectAllowed = false
+        reconnectAttempts = 0
+        terminalConnectionFailure = false
+        terminalFailureMessage = null
         cameraSource = null
         screenSource = null
         mixAudioSource = null
