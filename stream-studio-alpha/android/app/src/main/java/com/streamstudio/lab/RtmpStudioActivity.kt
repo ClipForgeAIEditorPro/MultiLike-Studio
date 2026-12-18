@@ -58,10 +58,26 @@ class RtmpStudioActivity : Activity() {
             setStreamingControls(streaming, ready)
         }
 
-        override fun onCaptureSourceChanged(screenCapture: Boolean) {
+        override fun onCaptureSourceChanged(screenCapture: Boolean, mixedAudio: Boolean) {
             screenCaptureActive = screenCapture
-            if (::screenCaptureButton.isInitialized) screenCaptureButton.isEnabled = !screenCapture
+            if (::screenCaptureButton.isInitialized) {
+                screenCaptureButton.isEnabled = !screenCapture
+                screenCaptureButton.text = if (!screenCapture) {
+                    "Capturar pantalla / juego"
+                } else if (mixedAudio) {
+                    "Pantalla · juego + micrófono"
+                } else {
+                    "Pantalla · micrófono"
+                }
+            }
             if (::returnCameraButton.isInitialized) returnCameraButton.isEnabled = screenCapture
+            if (screenCapture) {
+                showStatus(
+                    if (mixedAudio) "Pantalla y audio de juego + micrófono activos."
+                    else "Pantalla activa. Se está usando el micrófono.",
+                    COLOR_ACCENT
+                )
+            }
         }
     }
 
