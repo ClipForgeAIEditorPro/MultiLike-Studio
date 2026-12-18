@@ -156,21 +156,31 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             val source = Camera2Source(applicationContext)
             current.changeVideoSource(source)
             cameraSource = source
-            screenSource = null
-            usingScreenCapture = false
-            projectionStoppedHandled = true
-            val projection = activeProjection
-            activeProjection = null
-            projection?.stop()
+            clearProjectionState(stopProjection = true)
             promoteToForeground(screenCapture = false)
             publishStatus("Volviste a la cámara del teléfono.", UiState.READY)
-            publishCaptureSourceChanged()
             publishStreamState()
         } catch (_: SecurityException) {
             publishStatus("Android bloqueó el acceso a la cámara.", UiState.ERROR)
         } catch (_: Exception) {
             publishStatus("No se pudo volver a la cámara. Detén y reinicia la emisión.", UiState.ERROR)
         }
+    }
+
+    private fun clearProjectionState(stopProjection: Boolean) {
+        projectionStoppedHandled = true
+        val projection = activeProjection
+        activeProjection = null
+        screenSource = null
+        usingScreenCapture = false
+        if (stopProjection) {
+            try {
+                projection?.stop()
+            } catch (_: Exception) {
+                // Android may have already stopped the projection.
+            }
+        }
+        publishCaptureSourceChanged()
     }
 
     private fun startScreenCapture(resultCode: Int, resultData: Intent) {
@@ -264,8 +274,22 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     fun stopStreamFromActivity() {
         val current = stream
+        val previewWasAttached = current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
+            if (usingScreenCapture && current != null) {
+                if (previewWasAttached) {
+                    val source = Camera2Source(applicationContext)
+                    current.changeVideoSource(source)
+                    cameraSource = source
+                } else {
+                    current.release()
+                    stream = null
+                    cameraSource = null
+                    prepared = false
+                }
+                clearProjectionState(stopProjection = true)
+            }
             publishStatus("Emisión detenida", UiState.STOPPED)
         } catch (_: Exception) {
             try {
@@ -276,6 +300,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             stream = null
             cameraSource = null
             prepared = false
+            if (usingScreenCapture) clearProjectionState(stopProjection = true)
             publishStatus("No se pudo detener limpiamente la emisión. Se liberó el motor.", UiState.ERROR)
         } finally {
             lastBitrateKbps = 0L
@@ -447,13 +472,20 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         val previewWasAttached = current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
-            if (!previewWasAttached) {
+            if (usingScreenCapture && current != null && previewWasAttached) {
+                val source = Camera2Source(applicationContext)
+                current.changeVideoSource(source)
+                cameraSource = source
+                clearProjectionState(stopProjection = true)
+            } else if (!previewWasAttached) {
                 current?.release()
                 stream = null
                 cameraSource = null
                 prepared = false
+                if (usingScreenCapture) clearProjectionState(stopProjection = true)
             }
-            // If the studio is still visible, keep its camera preview ready for another session.
+            // If the studio is visible, leave a camera preview ready; never leave a screen
+            // projection running after an explicit Stop action.
         } catch (_: Exception) {
             try {
                 current?.release()
@@ -463,6 +495,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             stream = null
             cameraSource = null
             prepared = false
+            if (usingScreenCapture) clearProjectionState(stopProjection = true)
         } finally {
             publishStatus("Emisión detenida", UiState.STOPPED)
             lastBitrateKbps = 0L
