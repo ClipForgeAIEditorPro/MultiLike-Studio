@@ -51,6 +51,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var activeProjection: MediaProjection? = null
     private var projectionStoppedHandled = false
     private var usingScreenCapture = false
+    private var studioVisible = false
     private var prepared = false
     private var foreground = false
     private var lastStatus = "Preparando cámara…"
@@ -121,6 +122,10 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     fun isReady(): Boolean = prepared
 
     fun isStreaming(): Boolean = stream?.isStreaming == true
+
+    fun setStudioVisible(visible: Boolean) {
+        studioVisible = visible
+    }
 
     fun attachPreview(surfaceView: SurfaceView) {
         if (!initializeStream()) return
@@ -238,7 +243,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         if (projectionStoppedHandled || !usingScreenCapture) return
         projectionStoppedHandled = true
         val current = stream
-        val previewWasAttached = current?.isOnPreview == true
+        val previewWasAttached = studioVisible && current?.isOnPreview == true
         try {
             // Stop the network output first. A system-revoked screen share must never
             // switch to camera while the RTMP destination is still receiving frames.
@@ -302,7 +307,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     fun stopStreamFromActivity() {
         val current = stream
-        val previewWasAttached = current?.isOnPreview == true
+        val previewWasAttached = studioVisible && current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
             if (usingScreenCapture) {
@@ -497,7 +502,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     private fun stopAndRelease() {
         val current = stream
-        val previewWasAttached = current?.isOnPreview == true
+        val previewWasAttached = studioVisible && current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
             if (usingScreenCapture && current != null && previewWasAttached) {
