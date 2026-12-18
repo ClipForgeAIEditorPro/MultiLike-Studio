@@ -32,7 +32,7 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 ## 0.5 — captura de pantalla/juego con MediaProjection
 - Añadida acción **Capturar pantalla / juego** con consentimiento del sistema Android por sesión.
 - El servicio inicia el tipo foreground `mediaProjection` antes de recuperar el token y conecta `ScreenSource` a la misma salida RTMP mediante `changeVideoSource` de RootEncoder.
-- Añadido retorno explícito a cámara. Si Android termina la proyección (control de sistema, bloqueo o revocación), la salida RTMP se detiene por privacidad; no cambia automáticamente a la cámara.
+- Añadido retorno explícito a cámara. Si Android termina la proyección (control de sistema, bloqueo o revocación), la salida RTMP se detiene por privacidad y nunca cambia automáticamente el directo a cámara. Si el estudio sigue visible, se recupera únicamente la vista previa de cámara; si está en segundo plano, se liberan los recursos.
 - El audio sigue usando micrófono; captura de audio interno del juego no incluida en este bloque.
 - Añadido `FOREGROUND_SERVICE_MEDIA_PROJECTION` y tipo `mediaProjection` al servicio.
 - Versión Android configurada en `0.5.0-lab` (`versionCode 5`).
