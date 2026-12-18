@@ -5,6 +5,8 @@ param(
  [ValidateSet(720,1080)][int]$Height=720,
  [ValidateRange(0,7)][int]$Monitor=0,
  [string]$AudioDevice='',
+ [string]$WindowTitle='',
+ [ValidateRange(0,20000)][int]$BitrateKbps=0,
  [switch]$Software,
  [switch]$GpuDirect,
  [ValidateRange(0,20)][int]$MaxRetries=5
@@ -16,15 +18,21 @@ if(-not (Test-Path $adb)){
  $adb=$cmd.Source
 }
 if($GpuDirect -and ($Software -or $Capture -ne 'dup')){throw 'GpuDirect requiere dup y QSV.'}
-$opts=@{Capture=$Capture;Fps=$Fps;Height=$Height;Monitor=$Monitor;AudioDevice=$AudioDevice;Software=$Software;GpuDirect=$GpuDirect}
+if($WindowTitle -and $Capture -ne 'gdi'){throw 'WindowTitle requiere gdi.'}
+if($BitrateKbps -gt 0 -and $BitrateKbps -lt 1000){throw 'Bitrate minimo 1000 kbps.'}
+$opts=@{Capture=$Capture;Fps=$Fps;Height=$Height;Monitor=$Monitor;AudioDevice=$AudioDevice;Software=$Software;GpuDirect=$GpuDirect;WindowTitle=$WindowTitle}
+if($BitrateKbps -gt 0){$opts.BitrateKbps=$BitrateKbps}
 for($attempt=0;$attempt -le $MaxRetries;$attempt++){
  if($attempt -gt 0){
   $delay=[int][Math]::Min(30,[Math]::Pow(2,$attempt))
   Write-Host "Reintento $attempt/$MaxRetries en $delay segundos. Ctrl+C para cancelar."
   Start-Sleep -Seconds $delay
  }
+ $ErrorActionPreference='Continue'
  $state=& $adb get-state 2>$null
- if($LASTEXITCODE -ne 0 -or "$state".Trim() -ne 'device'){
+ $adbExit=$LASTEXITCODE
+ $ErrorActionPreference='Stop'
+ if($adbExit -ne 0 -or "$state".Trim() -ne 'device'){
   Write-Warning 'USB no disponible o no autorizado.'
   continue
  }
