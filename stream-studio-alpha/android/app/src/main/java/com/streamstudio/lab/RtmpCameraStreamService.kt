@@ -284,15 +284,26 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     private fun stopAndRelease() {
         val current = stream
+        val previewWasAttached = current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
-            current?.release()
+            if (!previewWasAttached) {
+                current?.release()
+                stream = null
+                cameraSource = null
+                prepared = false
+            }
+            // If the studio is still visible, keep its camera preview ready for another session.
         } catch (_: Exception) {
-            // Best-effort release during an explicit stop request.
-        } finally {
+            try {
+                current?.release()
+            } catch (_: Exception) {
+                // Best-effort release during an explicit stop request.
+            }
             stream = null
             cameraSource = null
             prepared = false
+        } finally {
             publishStatus("Emisión detenida", UiState.STOPPED)
             lastBitrateKbps = 0L
             publishBitrate()
@@ -357,7 +368,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     }
 
     override fun onAuthSuccess() {
-        publishStatus("Autenticación aceptada", UiState.LIVE)
+        publishStatus("Autenticación aceptada", UiState.CONNECTING)
     }
 
     override fun onNewBitrate(bitrate: Long) {
