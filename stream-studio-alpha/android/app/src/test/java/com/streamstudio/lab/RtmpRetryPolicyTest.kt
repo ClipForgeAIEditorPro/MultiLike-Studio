@@ -31,6 +31,16 @@ class RtmpRetryPolicyTest {
     }
 
     @Test
+    fun exposesFiniteRetryAttemptLimit() {
+        assertEquals(5, RtmpRetryPolicy.MAX_ATTEMPTS)
+    }
+
+    @Test
+    fun doesNotRetryServerPublishRejections() {
+        assertFalse(RtmpRetryPolicy.isRetryable("NetConnection.Connect.Rejected"))
+    }
+
+    @Test
     fun retriesTransientSocketFailures() {
         assertTrue(RtmpRetryPolicy.isRetryable("Socket timeout while reading"))
     }
