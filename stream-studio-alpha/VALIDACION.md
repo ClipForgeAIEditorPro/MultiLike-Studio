@@ -25,3 +25,5 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Versión Android configurada en `0.4.0-lab` (`versionCode 4`).
 - CI del commit de esta iteración pendiente de resultado al redactar esta validación. La compilación por sí sola no verifica el comportamiento del servicio.
 - Pendiente de prueba física: empezar RTMP, enviar la app al fondo/bloquear pantalla, reabrir el estudio, confirmar continuidad de recepción y detener desde la notificación. Probar también rechazo de permisos y desconexión de red. No declarar validado segundo plano ni estabilidad hasta realizarlo en el Motorola.
+
+- Se detectó que RootEncoder 2.8.2 registra comandos RTMP que pueden contener el nombre de flujo. La app ahora activa R8 también en `debug` y aplica reglas para retirar las llamadas `android.util.Log` en `debug` y `release`. El build CI actualizado debe confirmar que el APK se empaqueta correctamente con esas reglas; no distribuir el APK anterior a esta corrección.
