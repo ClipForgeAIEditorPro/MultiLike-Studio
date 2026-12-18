@@ -47,3 +47,15 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Preparación AAC usa cancelación de eco y supresión de ruido activadas, recomendadas por RootEncoder para `MixAudioSource`.
 - Versión Android configurada en `0.6.0-lab` (`versionCode 6`).
 - `Android lab APK`, ejecución 50385703681, commit `c4811b8`: `:app:testDebugUnitTest`, `:app:assembleDebug` con R8 y publicación del artefacto `studio-lab-apk` completados correctamente. APK descargado y verificado como paquete válido (SHA-256 `2b61baa3dbed9dd224f326b1f5d3e6202b4ea83ae1c58bb4426a26ed1c7859b8`). Pruebas físicas pendientes: juego con AudioPlaybackCapture permitido y bloqueado, juego con micrófono ocupado, balance/recorte de audio, rotación y revocación de MediaProjection en Motorola Android 16.
+
+
+## 0.7 — reconexión RTMP con backoff
+- Configurado el cliente de RootEncoder con hasta cinco reintentos por sesión y lectura/pings para detectar desconexiones.
+- Política de espera exponencial: 1 s, 2 s, 4 s, 8 s y 8 s. Se reinicia el presupuesto cuando el servidor vuelve a aceptar la conexión.
+- Errores de destino mal formado, autenticación, HTTP/RTMP 401/403 y rechazo del servidor no se reintentan.
+- La parada manual, parada desde notificación y revocación de MediaProjection desactivan los reintentos antes de desconectar.
+- Si se agota el presupuesto, el servicio detiene el encoder, libera la captura de pantalla si estaba activa, quita la notificación foreground y deja el estudio listo para un inicio manual.
+- Mensajes de reconexión no muestran endpoint ni clave RTMP.
+- Se añadieron pruebas unitarias a `RtmpRetryPolicyTest` para tiempos, límite de intentos, errores no reintentables y fallos transitorios.
+- Versión Android configurada en `0.7.0-lab` (`versionCode 7`).
+- CI Android para este commit pendiente. Prueba física pendiente en Motorola: apagar Wi-Fi/datos durante emisión, recuperar conexión antes del límite, probar agotamiento, credenciales incorrectas, parada manual durante un reintento y comportamiento con MediaProjection activa.
