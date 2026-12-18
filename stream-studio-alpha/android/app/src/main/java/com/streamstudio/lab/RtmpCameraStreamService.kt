@@ -257,6 +257,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                 publishStatus("La captura terminó. Emisión detenida; cámara lista para continuar.", UiState.WARNING)
                 publishCaptureSourceChanged()
                 publishStreamState()
+                stopSelf()
                 return
             }
             current?.release()
