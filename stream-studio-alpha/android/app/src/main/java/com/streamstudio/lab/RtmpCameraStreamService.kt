@@ -314,8 +314,10 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         stream = null
         cameraSource = null
         screenSource = null
+        mixAudioSource = null
         activeProjection = null
         usingScreenCapture = false
+        usingMixedAudio = false
         prepared = false
         lastBitrateKbps = 0L
         publishBitrate()
