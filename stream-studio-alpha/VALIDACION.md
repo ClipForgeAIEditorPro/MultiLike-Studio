@@ -7,3 +7,8 @@ Pendiente de ejecutar: compilación Gradle/Android, lint, ejecución PowerShell 
 ## 0.2
 - Probado en Linux: MediaMTX 1.12.3 con este mediamtx.yml recibe y entrega H.264 720p + AAC 48 kHz por RTSP (libx264).
 - Sin probar: SETUP.ps1 en Windows, compilación del APK, buffer corto en el Motorola.
+
+
+## Audio de sistema (rama studio/core-engine)
+- Integración añadida: FFmpeg recibe PCM s16le estéreo a 48 kHz desde el helper WASAPI por stdin; opción para mezclarlo con un micrófono DirectShow y codificar una sola pista AAC.
+- CI valida sintaxis PowerShell y compila el helper nativo. Pendiente: prueba de captura WASAPI en Windows con endpoint real, comprobación de sincronía A/V, recepción en Motorola y medición prolongada. No declarar audio real validado hasta completar esas pruebas.
