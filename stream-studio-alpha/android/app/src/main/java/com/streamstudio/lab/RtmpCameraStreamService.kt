@@ -305,13 +305,13 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         val previewWasAttached = current?.isOnPreview == true
         try {
             if (current?.isStreaming == true) current.stopStream()
-            if (usingScreenCapture && current != null) {
-                if (previewWasAttached) {
+            if (usingScreenCapture) {
+                if (current != null && previewWasAttached) {
                     val source = Camera2Source(applicationContext)
                     current.changeVideoSource(source)
                     cameraSource = source
                 } else {
-                    current.release()
+                    current?.release()
                     stream = null
                     cameraSource = null
                     prepared = false
@@ -551,7 +551,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             UiState.CONNECTING -> "Conectando al servidor…"
             UiState.ERROR -> "Problema de emisión · Abre la app para revisar"
             UiState.WARNING -> message
-            UiState.READY -> "Cámara preparada"
+            UiState.READY -> if (usingScreenCapture) "Compartiendo pantalla" else "Cámara preparada"
             UiState.STOPPED -> "Emisión detenida"
         }
 
