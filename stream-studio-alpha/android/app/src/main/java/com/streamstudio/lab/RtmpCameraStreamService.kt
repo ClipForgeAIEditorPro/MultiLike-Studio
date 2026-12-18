@@ -710,7 +710,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     override fun onConnectionStarted(url: String) {
         // Never expose or log the URL because it may contain the private stream key.
         val message = if (reconnectAttempts > 0) {
-            "Reconectando al servidor (${reconnectAttempts}/$RtmpRetryPolicy.MAX_ATTEMPTS)…"
+            "Reconectando al servidor (${reconnectAttempts}/${RtmpRetryPolicy.MAX_ATTEMPTS})…"
         } else {
             "Conectando al servidor…"
         }
@@ -728,8 +728,8 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     override fun onConnectionFailed(reason: String) {
         // Never pass provider messages to UI or logs; they can contain server details.
-        if (!reconnectAllowed && !terminalConnectionFailure) return
-        if (reconnectAllowed && RtmpRetryPolicy.isRetryable(reason)) {
+        if (!reconnectAllowed) return
+        if (RtmpRetryPolicy.isRetryable(reason)) {
             val delayMs = RtmpRetryPolicy.delayMs(reconnectAttempts)
             val retryScheduled = try {
                 rtmpStreamClient?.reTry(delayMs, reason) == true
