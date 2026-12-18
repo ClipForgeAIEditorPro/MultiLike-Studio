@@ -46,4 +46,4 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - El estado del estudio distingue pantalla + juego + micrófono de pantalla + micrófono.
 - Preparación AAC usa cancelación de eco y supresión de ruido activadas, recomendadas por RootEncoder para `MixAudioSource`.
 - Versión Android configurada en `0.6.0-lab` (`versionCode 6`).
-- CI de este commit pendiente. Pruebas físicas pendientes: juego con AudioPlaybackCapture permitido y bloqueado, juego con micrófono ocupado, balance/recorte de audio, rotación y revocación de MediaProjection en Motorola Android 16.
+- `Android lab APK`, ejecución 50385703681, commit `c4811b8`: `:app:testDebugUnitTest`, `:app:assembleDebug` con R8 y publicación del artefacto `studio-lab-apk` completados correctamente. APK descargado y verificado como paquete válido (SHA-256 `2b61baa3dbed9dd224f326b1f5d3e6202b4ea83ae1c58bb4426a26ed1c7859b8`). Pruebas físicas pendientes: juego con AudioPlaybackCapture permitido y bloqueado, juego con micrófono ocupado, balance/recorte de audio, rotación y revocación de MediaProjection en Motorola Android 16.
