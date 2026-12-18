@@ -5,6 +5,7 @@ param(
  [ValidateSet(720,1080)][int]$Height=720,
  [ValidateRange(0,7)][int]$Monitor=0,
  [string]$AudioDevice='',
+ [switch]$SystemAudio,
  [string]$WindowTitle='',
  [ValidateRange(0,20000)][int]$BitrateKbps=0,
  [switch]$Software,
@@ -20,7 +21,7 @@ if(-not (Test-Path $adb)){
 if($GpuDirect -and ($Software -or $Capture -ne 'dup')){throw 'GpuDirect requiere dup y QSV.'}
 if($WindowTitle -and $Capture -ne 'gdi'){throw 'WindowTitle requiere gdi.'}
 if($BitrateKbps -gt 0 -and $BitrateKbps -lt 1000){throw 'Bitrate minimo 1000 kbps.'}
-$opts=@{Capture=$Capture;Fps=$Fps;Height=$Height;Monitor=$Monitor;AudioDevice=$AudioDevice;Software=$Software;GpuDirect=$GpuDirect;WindowTitle=$WindowTitle}
+$opts=@{Capture=$Capture;Fps=$Fps;Height=$Height;Monitor=$Monitor;AudioDevice=$AudioDevice;SystemAudio=$SystemAudio;Software=$Software;GpuDirect=$GpuDirect;WindowTitle=$WindowTitle}
 if($BitrateKbps -gt 0){$opts.BitrateKbps=$BitrateKbps}
 for($attempt=0;$attempt -le $MaxRetries;$attempt++){
  if($attempt -gt 0){
