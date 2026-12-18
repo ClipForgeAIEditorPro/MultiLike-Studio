@@ -470,10 +470,14 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             current.startStream(endpoint)
             publishStreamState()
         } catch (_: SecurityException) {
+            reconnectAllowed = false
+            terminalConnectionFailure = true
             publishStatus("Android bloqueó el acceso a cámara o micrófono.", UiState.ERROR)
             stopForegroundSession()
             stopSelf()
         } catch (_: Exception) {
+            reconnectAllowed = false
+            terminalConnectionFailure = true
             publishStatus("No se pudo iniciar la emisión. Revisa el destino y el perfil.", UiState.ERROR)
             stopForegroundSession()
             stopSelf()
@@ -653,7 +657,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     override fun onConnectionStarted(url: String) {
         // Never expose or log the URL because it may contain the private stream key.
         val message = if (reconnectAttempts > 0) {
-            "Reconectando al servidor (\${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS)…"
+            "Reconectando al servidor (${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS)…"
         } else {
             "Conectando al servidor…"
         }
@@ -681,7 +685,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             if (retryScheduled) {
                 reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(MAX_RECONNECT_ATTEMPTS)
                 publishStatus(
-                    "Conexión interrumpida. Reintento \${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS en \${delayMs / 1000}s…",
+                    "Conexión interrumpida. Reintento ${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS en ${delayMs / 1000}s…",
                     UiState.CONNECTING
                 )
                 publishStreamState()
