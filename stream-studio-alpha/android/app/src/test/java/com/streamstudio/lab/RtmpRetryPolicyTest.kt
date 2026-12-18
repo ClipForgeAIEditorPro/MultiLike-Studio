@@ -10,7 +10,7 @@ class RtmpRetryPolicyTest {
     @Test
     fun delayUsesBoundedExponentialBackoff() {
         assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 8_000L),
-            (0..4).map(RtmpRetryPolicy::delayMs))
+            (0..4).map { RtmpRetryPolicy.delayMs(it) })
     }
 
     @Test
