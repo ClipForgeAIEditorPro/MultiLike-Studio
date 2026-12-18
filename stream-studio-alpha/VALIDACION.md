@@ -73,3 +73,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - CI pendiente para el commit final. Prueba física pendiente en Motorola: apagar Wi-Fi/datos, recuperar conexión antes del límite, agotar intentos, probar clave incorrecta, detener durante reconexión y combinar desconexión con MediaProjection.
 
 - `Android lab APK`, ejecución 50388019066, commit `5c28edc`: tests unitarios, `assembleDebug` con R8 y publicación de artefacto completados correctamente. APK 0.7.0 descargado y comprobado (SHA-256 `d15e8acac8780fd081b992b85676bce3b68cca47dcb4f42c0619d29705423505`).
+
+
+## 0.8 — perfiles de video con fallback automático
+- Se elimina la dependencia de un único perfil fijo 720p. El servicio intenta crear un encoder nuevo por cada perfil, en orden de calidad y recursos: 1280×720 30 fps / 2.5 Mbps; 960×540 30 fps / 1.6 Mbps; 854×480 30 fps / 1.0 Mbps; 640×360 30 fps / 700 kbps.
+- Se conserva el primer perfil cuya preparación H.264 devuelve éxito; cada intento fallido libera su instancia antes de probar el siguiente.
+- El estudio muestra la resolución y FPS seleccionados. El perfil elegido también se adjunta al estado de conexión de forma segura, sin imprimir URL o clave.
+- La política de perfiles es código puro con pruebas unitarias de orden, dimensiones pares, FPS/bitrate válidos y reducción del bitrate.
+- Versión Android configurada en `0.8.0-lab` (`versionCode 8`).
+- CI Android de 0.8 pendiente. En el Motorola falta verificar cuál perfil elige realmente, estabilidad durante 10–20 min, temperatura/uso de CPU, orientación de pantalla y cambio de cámara/pantalla.
