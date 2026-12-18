@@ -1,7 +1,8 @@
 # Windows PowerShell 5.1+. Run from a normal user account.
-param([ValidateSet('dup','gdi','test')][string]$Capture='dup', [ValidateSet(30,60)][int]$Fps=30, [ValidateSet(720,1080)][int]$Height=720, [ValidateRange(0,7)][int]$Monitor=0, [string]$AudioDevice='', [switch]$Software, [switch]$GpuDirect, [ValidateRange(1000,20000)][int]$BitrateKbps=0)
+param([ValidateSet('dup','gdi','test')][string]$Capture='dup', [ValidateSet(30,60)][int]$Fps=30, [ValidateSet(720,1080)][int]$Height=720, [ValidateRange(0,7)][int]$Monitor=0, [string]$AudioDevice='', [switch]$Software, [switch]$GpuDirect, [string]$WindowTitle='', [ValidateRange(1000,20000)][int]$BitrateKbps=0)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
+if($WindowTitle -and $Capture -ne 'gdi'){throw 'WindowTitle requiere captura gdi.'}
 if($GpuDirect -and ($Capture -ne 'dup' -or $Software)){throw 'GpuDirect requiere captura dup y codificador QSV.'}
 function Find-Tool([string]$name) {
   $local=Join-Path $root "tools\$name.exe"
@@ -37,7 +38,8 @@ try {
     }
   } elseif($Capture -eq 'gdi'){
     if($Monitor -ne 0){throw 'GDI captura el escritorio virtual; usa dup para seleccionar un monitor.'}
-    $a+=@('-f','gdigrab','-framerate',"$Fps",'-i','desktop')
+    $target=if($WindowTitle){"title=$WindowTitle"}else{'desktop'}
+    $a+=@('-f','gdigrab','-framerate',"$Fps",'-i',$target)
     $filter="scale=${width}:${Height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${Height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=nv12"
   } else {
     $a+=@('-re','-f','lavfi','-i',"testsrc2=size=${width}x${Height}:rate=$Fps")
