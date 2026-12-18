@@ -1,6 +1,6 @@
-# Streaming Studio — laboratorio 0.1 (nombre provisional)
+# MultiLike Studio — laboratorio 0.5
 
-Primer bloque real de un estudio distribuido Windows → Android. El laboratorio conserva la recepción RTSP de PC por USB y añade una primera salida RTMP desde la cámara + micrófono del teléfono (un destino a la vez, perfil inicial 720p30). Todavía no incluye captura de pantalla Android, editor de escenas ni multistream. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+Base de un estudio de streaming Windows → Android. El laboratorio conserva la recepción RTSP de PC por USB y ofrece salida RTMP desde la cámara o, con consentimiento del sistema, desde la pantalla/juego del teléfono; sigue limitado a un destino y perfil inicial 720p30. La captura de pantalla conserva el micrófono como entrada de audio: la captura de audio interno del juego aún no está integrada. Todavía faltan escenas, composición Dual Canvas y multistream. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Prueba de extremo a extremo por USB
 
@@ -20,10 +20,11 @@ Primer bloque real de un estudio distribuido Windows → Android. El laboratorio
 2. Introduce el servidor de ingestión RTMP/RTMPS y la clave de transmisión en sus campos separados. La clave no se guarda en preferencias; permanece en memoria durante la sesión activa y el campo se limpia al salir del estudio. R8 retira las llamadas de `android.util.Log` de las bibliotecas en las variantes `debug` y `release` para evitar que objetos de comandos RTMP con el nombre de flujo (clave) lleguen a Logcat.
 3. Pulsa **Iniciar emisión**. Usa primero una transmisión privada/no listada o un servidor de pruebas. La conexión activa indica que el servidor RTMP aceptó la sesión; confirma además la recepción en el panel del proveedor.
 4. La iteración 0.4 mueve el motor de cámara, micrófono y RTMP a un servicio Android en primer plano, separado de la pantalla del estudio. Al iniciar la emisión aparece una notificación persistente con la acción **Detener**; al volver a la app, el estudio se enlaza de nuevo al servicio. Así se permite continuar la emisión al apagar la pantalla o cambiar temporalmente de aplicación. El comportamiento real en segundo plano, el retorno a la vista previa y la detención desde la notificación siguen pendientes de validación en el Motorola.
+5. En la iteración 0.5, **Capturar pantalla / juego** abre el diálogo oficial de Android para compartir una app o toda la pantalla. El consentimiento se solicita en cada sesión; al aceptarlo, el servicio usa el tipo foreground `mediaProjection` y cambia la fuente del codificador RTMP de cámara a pantalla. **Volver a cámara** cambia la fuente sin reconstruir el flujo. Si Android o el usuario termina la proyección, la transmisión se detiene por privacidad; vuelve a iniciar la captura con un consentimiento nuevo. Por ahora el audio sigue viniendo del micrófono, no del audio interno del juego. No compartas pantallas con datos privados visibles.
 
 **Prueba local sin publicar:** conecta el teléfono por USB con depuración autorizada y ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. Este arranca MediaMTX sin lanzar captura de escritorio y crea los túneles ADB necesarios. En el estudio Android usa servidor `rtmp://127.0.0.1:1935/live` y clave `test`. El flujo queda en el path `live/test`; puedes abrir `rtsp://127.0.0.1:8554/live/test` en VLC en la PC para comprobar la recepción. Ambos listeners de MediaMTX quedan enlazados solo a `127.0.0.1`, no a la red local ni a Internet. Cierra la ventana del servidor con Ctrl+C para detenerlo y quitar los túneles.
 
-Esta salida es una base de transporte, no el producto final. La captura de pantalla/juegos, audio interno, protección persistente de claves con Android Keystore, escenas, lienzos horizontal/vertical y destinos simultáneos quedan para iteraciones posteriores.
+Esta salida es una base de transporte, no el producto final. La captura de audio interno del juego, protección persistente de claves con Android Keystore, escenas, lienzos horizontal/vertical y destinos simultáneos quedan para iteraciones posteriores.
 
 ## Diagnóstico
 
