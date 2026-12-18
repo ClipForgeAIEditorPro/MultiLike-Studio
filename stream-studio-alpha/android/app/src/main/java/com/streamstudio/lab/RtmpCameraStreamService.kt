@@ -51,6 +51,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var rtmpStreamClient: RtmpStreamClient? = null
     private var reconnectAllowed = false
     private var terminalConnectionFailure = false
+    private var terminalFailureMessage: String? = null
     private var reconnectAttempts = 0
     private var cameraSource: Camera2Source? = null
     private var screenSource: ScreenSource? = null
@@ -299,6 +300,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         serviceProjectionCallback = null // This callback is currently being dispatched by Android.
         reconnectAllowed = false
         terminalConnectionFailure = false
+        terminalFailureMessage = null
         reconnectAttempts = 0
         val current = stream
         val previewWasAttached = studioVisible && current?.isOnPreview == true
@@ -375,6 +377,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     fun stopStreamFromActivity() {
         reconnectAllowed = false
         terminalConnectionFailure = false
+        terminalFailureMessage = null
         reconnectAttempts = 0
         val current = stream
         val previewWasAttached = studioVisible && current?.isOnPreview == true
@@ -447,7 +450,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             }
             val streamClient = candidate.getStreamClient() as? RtmpStreamClient
                 ?: throw IllegalStateException("El cliente RTMP no está disponible.")
-            streamClient.setReTries(MAX_RECONNECT_ATTEMPTS)
+            streamClient.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
             streamClient.shouldFailOnRead(true)
             streamClient.shouldSendPings(true)
             streamClient.setSocketTimeout(RTMP_SOCKET_TIMEOUT_MS)
@@ -479,8 +482,9 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         try {
             reconnectAllowed = true
             terminalConnectionFailure = false
+            terminalFailureMessage = null
             reconnectAttempts = 0
-            rtmpStreamClient?.setReTries(MAX_RECONNECT_ATTEMPTS)
+            rtmpStreamClient?.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
             lastBitrateKbps = 0L
             publishBitrate()
             publishStatus("Conectando al servidor…", UiState.CONNECTING)
@@ -651,7 +655,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             } else {
                 "En directo · Cámara y micrófono activos"
             }
-            UiState.CONNECTING -> "Conectando al servidor…"
+            UiState.CONNECTING -> message
             UiState.ERROR -> "Problema de emisión · Abre la app para revisar"
             UiState.WARNING -> message
             UiState.READY -> if (usingScreenCapture) {
@@ -675,7 +679,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     override fun onConnectionStarted(url: String) {
         // Never expose or log the URL because it may contain the private stream key.
         val message = if (reconnectAttempts > 0) {
-            "Reconectando al servidor (${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS)…"
+            "Reconectando al servidor (${reconnectAttempts}/$RtmpRetryPolicy.MAX_ATTEMPTS)…"
         } else {
             "Conectando al servidor…"
         }
@@ -685,25 +689,26 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     override fun onConnectionSuccess() {
         reconnectAttempts = 0
         terminalConnectionFailure = false
-        rtmpStreamClient?.setReTries(MAX_RECONNECT_ATTEMPTS)
+        terminalFailureMessage = null
+        rtmpStreamClient?.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
         publishStatus("Conexión RTMP activa", UiState.LIVE)
         publishStreamState()
     }
 
     override fun onConnectionFailed(reason: String) {
         // Never pass provider messages to UI or logs; they can contain server details.
-        if (reconnectAllowed && !isNonRetryableConnectionFailure(reason)) {
-            val exponent = reconnectAttempts.coerceAtMost(MAX_RETRY_DELAY_EXPONENT)
-            val delayMs = (BASE_RETRY_DELAY_MS * (1L shl exponent)).coerceAtMost(MAX_RETRY_DELAY_MS)
+        if (!reconnectAllowed && !terminalConnectionFailure) return
+        if (reconnectAllowed && RtmpRetryPolicy.isRetryable(reason)) {
+            val delayMs = RtmpRetryPolicy.delayMs(reconnectAttempts)
             val retryScheduled = try {
                 rtmpStreamClient?.reTry(delayMs, reason) == true
             } catch (_: Exception) {
                 false
             }
             if (retryScheduled) {
-                reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(MAX_RECONNECT_ATTEMPTS)
+                reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(RtmpRetryPolicy.MAX_ATTEMPTS)
                 publishStatus(
-                    "Conexión interrumpida. Reintento ${reconnectAttempts}/$MAX_RECONNECT_ATTEMPTS en ${delayMs / 1000}s…",
+                    "Conexión interrumpida. Reintento ${reconnectAttempts}/${RtmpRetryPolicy.MAX_ATTEMPTS} en ${delayMs / 1000}s…",
                     UiState.CONNECTING
                 )
                 publishStreamState()
@@ -713,18 +718,12 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         finishAfterReconnectFailure()
     }
 
-    private fun isNonRetryableConnectionFailure(reason: String): Boolean {
-        val normalized = reason.lowercase()
-        return normalized.contains("endpoint malformed") ||
-            normalized.contains("auth") ||
-            normalized.contains("401") ||
-            normalized.contains("403") ||
-            normalized.contains("publish.badname")
-    }
-
-    private fun finishAfterReconnectFailure() {
+    private fun finishAfterReconnectFailure(
+        message: String = "No se pudo restablecer la conexión. Revisa tu red y vuelve a iniciar."
+    ) {
         reconnectAllowed = false
         terminalConnectionFailure = true
+        terminalFailureMessage = message
         val current = stream
         try {
             if (usingScreenCapture) {
@@ -758,10 +757,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             if (usingScreenCapture) clearProjectionState(stopProjection = true)
         }
         stopForegroundSession()
-        publishStatus(
-            "No se pudo restablecer la conexión. Revisa tu red y vuelve a iniciar.",
-            UiState.ERROR
-        )
+        publishStatus(message, UiState.ERROR)
         publishBitrate()
         publishStreamState()
         stopSelf()
@@ -770,7 +766,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     override fun onDisconnect() {
         if (terminalConnectionFailure) {
             publishStatus(
-                "No se pudo restablecer la conexión. Revisa tu red y vuelve a iniciar.",
+                terminalFailureMessage ?: "No se pudo restablecer la conexión. Revisa tu red y vuelve a iniciar.",
                 UiState.ERROR
             )
         } else {
@@ -780,8 +776,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     }
 
     override fun onAuthError() {
-        publishStatus("Autenticación rechazada. Revisa la clave.", UiState.ERROR)
-        publishStreamState()
+        finishAfterReconnectFailure("Autenticación rechazada. Revisa la clave y el destino.")
     }
 
     override fun onAuthSuccess() {
@@ -846,10 +841,6 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         private const val VIDEO_FPS = 30
         private const val AUDIO_SAMPLE_RATE = 44_100
         private const val AUDIO_BITRATE = 128_000
-        private const val MAX_RECONNECT_ATTEMPTS = 5
-        private const val BASE_RETRY_DELAY_MS = 1_000L
-        private const val MAX_RETRY_DELAY_MS = 8_000L
-        private const val MAX_RETRY_DELAY_EXPONENT = 3
         private const val RTMP_SOCKET_TIMEOUT_MS = 5_000L
     }
 }
