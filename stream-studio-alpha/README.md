@@ -27,4 +27,4 @@ Comparar FPS del juego y CPU/GPU (incluye Video Encode) del Administrador de tar
 
 ## Estado verificable
 
-El código fuente y los archivos de compilación existen. El entorno de creación es Linux, sin Windows ni SDK Android/Gradle. No se ha compilado el APK ni probado la captura real, QSV, USB, recepción o carga térmica del Motorola. Ver `VALIDACION.md` para las pruebas realmente ejecutadas. No interpretar este paquete como una aplicación terminada.
+El APK debug se compiló correctamente mediante GitHub Actions (`Android lab APK`, ejecución 50122790422); todavía no se ha instalado ni probado en el Motorola. La rama `studio/core-engine` también pasó la validación de sintaxis PowerShell y la compilación CMake del helper WASAPI en GitHub Actions (`Core Windows`, ejecución 50376564968, intento 2), que publicó el artefacto `multilike-audio-windows-x64`. Esto verifica compilación y sintaxis, no captura de audio real ni rendimiento en el equipo. Ver `VALIDACION.md` para el detalle. No interpretar este paquete como una aplicación terminada.
