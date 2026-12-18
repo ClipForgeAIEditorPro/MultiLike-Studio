@@ -2,10 +2,15 @@ package com.streamstudio.lab
 
 import android.Manifest
 import android.app.Activity
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.os.Bundle
+import android.os.IBinder
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.view.ViewGroup
@@ -17,15 +22,53 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.sources.audio.MicrophoneSource
-import com.pedro.encoder.input.sources.video.Camera2Source
-import com.pedro.library.rtmp.RtmpStream
-
 class RtmpStudioActivity : Activity() {
 
-    private var stream: RtmpStream? = null
-    private var cameraSource: Camera2Source? = null
+    private var streamService: RtmpCameraStreamService? = null
+    private var serviceBound = false
+
+    private val streamListener = object : RtmpCameraStreamService.Listener {
+        override fun onStatus(message: String, state: RtmpCameraStreamService.UiState) {
+            val color = when (state) {
+                RtmpCameraStreamService.UiState.READY -> COLOR_ACCENT
+                RtmpCameraStreamService.UiState.CONNECTING -> COLOR_WARNING
+                RtmpCameraStreamService.UiState.LIVE -> COLOR_SUCCESS
+                RtmpCameraStreamService.UiState.WARNING -> COLOR_WARNING
+                RtmpCameraStreamService.UiState.ERROR -> COLOR_ERROR
+                RtmpCameraStreamService.UiState.STOPPED -> COLOR_MUTED
+            }
+            showStatus(message, color)
+        }
+
+        override fun onBitrate(kbps: Long) {
+            bitrateStatus.text = if (kbps > 0L) {
+                "Bitrate enviado: $kbps kbps"
+            } else {
+                "Bitrate enviado: —"
+            }
+        }
+
+        override fun onStreamStateChanged(ready: Boolean, streaming: Boolean) {
+            setStreamingControls(streaming, ready)
+        }
+    }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val localBinder = binder as? RtmpCameraStreamService.LocalBinder ?: return
+            val service = localBinder.getService()
+            streamService = service
+            service.setListener(streamListener)
+            service.attachPreview(preview)
+            setStreamingControls(service.isStreaming(), service.isReady())
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            streamService = null
+            showStatus("Servicio de emisión desconectado.", COLOR_ERROR)
+            setStreamingControls(false, false)
+        }
+    }
     private lateinit var preview: SurfaceView
     private lateinit var serverInput: EditText
     private lateinit var keyInput: EditText
@@ -39,48 +82,6 @@ class RtmpStudioActivity : Activity() {
         Manifest.permission.CAMERA,
         Manifest.permission.RECORD_AUDIO
     )
-
-    private val connectChecker = object : ConnectChecker {
-        override fun onConnectionStarted(url: String) {
-            // The callback URL contains the private stream key; never display or log it.
-            runOnUiThread { showStatus("Conectando al servidor…", COLOR_WARNING) }
-        }
-        override fun onConnectionSuccess() {
-            runOnUiThread {
-                showStatus("Conexión RTMP activa", COLOR_SUCCESS)
-                setStreamingControls(true)
-            }
-        }
-        override fun onConnectionFailed(reason: String) {
-            // Error strings may include an endpoint. Keep UI diagnostics credential-safe.
-            runOnUiThread {
-                showStatus("No se pudo conectar. Revisa servidor, clave y conexión.", COLOR_ERROR)
-                setStreamingControls(false)
-                stopButton.isEnabled = stream?.isStreaming == true
-            }
-        }
-        override fun onDisconnect() {
-            runOnUiThread {
-                showStatus("Desconectado del servidor", COLOR_MUTED)
-                setStreamingControls(false)
-            }
-        }
-        override fun onAuthError() {
-            runOnUiThread {
-                showStatus("Autenticación rechazada. Revisa la clave.", COLOR_ERROR)
-                setStreamingControls(false)
-                stopButton.isEnabled = stream?.isStreaming == true
-            }
-        }
-        override fun onAuthSuccess() {
-            runOnUiThread { showStatus("Autenticación aceptada", COLOR_SUCCESS) }
-        }
-        override fun onNewBitrate(bitrate: Long) {
-            runOnUiThread {
-                bitrateStatus.text = "Bitrate enviado: ${(bitrate / 1000L).coerceAtLeast(0)} kbps"
-            }
-        }
-    }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -100,8 +101,19 @@ class RtmpStudioActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (hasCapturePermissions()) initializeStream()
+        if (hasCapturePermissions()) bindStreamService()
         else requestPermissions(permissions, PERMISSION_REQUEST)
+    }
+
+    private fun bindStreamService() {
+        if (serviceBound) return
+        val connected = bindService(
+            Intent(this, RtmpCameraStreamService::class.java),
+            serviceConnection,
+            Context.BIND_AUTO_CREATE
+        )
+        serviceBound = connected
+        if (!connected) showStatus("No se pudo conectar con el motor de emisión.", COLOR_ERROR)
     }
 
     private fun buildInterface() {
@@ -218,54 +230,17 @@ class RtmpStudioActivity : Activity() {
     ) {
         super.onRequestPermissionsResult(requestCode, requested, grantResults)
         if (requestCode == PERMISSION_REQUEST) {
-            if (hasCapturePermissions()) initializeStream()
+            if (hasCapturePermissions()) bindStreamService()
             else showStatus("Se necesitan cámara y micrófono para emitir.", COLOR_ERROR)
         }
     }
 
-    private fun initializeStream() {
-        if (stream != null) return
-        var candidate: RtmpStream? = null
-        try {
-            val source = Camera2Source(applicationContext)
-            candidate = RtmpStream(
-                applicationContext, connectChecker, source, MicrophoneSource()
-            )
-            if (!candidate.prepareVideo(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_BITRATE, VIDEO_FPS)) {
-                candidate.release()
-                showStatus("El codificador de video no admite el perfil inicial.", COLOR_ERROR)
-                return
-            }
-            if (!candidate.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)) {
-                candidate.release()
-                showStatus("No se pudo preparar el codificador de audio.", COLOR_ERROR)
-                return
-            }
-            candidate.startPreview(preview, true)
-            stream = candidate
-            cameraSource = source
-            showStatus("Cámara lista. Configura el servidor para emitir.", COLOR_ACCENT)
-            startButton.isEnabled = true
-            switchCameraButton.isEnabled = true
-        } catch (_: SecurityException) {
-            candidate?.release()
-            showStatus("Permiso de cámara o micrófono denegado.", COLOR_ERROR)
-        } catch (_: Exception) {
-            candidate?.release()
-            showStatus(
-                "No se pudo iniciar la cámara. Comprueba que otra app no la esté usando.",
-                COLOR_ERROR
-            )
-        }
-    }
-
     private fun startStreaming() {
-        val current = stream
-        if (current == null) {
-            initializeStream()
+        if (streamService?.isReady() != true) {
+            showStatus("La cámara todavía se está preparando.", COLOR_WARNING)
             return
         }
-        if (current.isStreaming) {
+        if (streamService?.isStreaming() == true) {
             showStatus("Ya hay una conexión en curso. Deténla antes de volver a iniciar.", COLOR_WARNING)
             return
         }
@@ -276,39 +251,39 @@ class RtmpStudioActivity : Activity() {
             return
         }
         try {
-            showStatus("Conectando al servidor…", COLOR_WARNING)
+            val intent = Intent(this, RtmpCameraStreamService::class.java).apply {
+                action = RtmpCameraStreamService.ACTION_START
+                putExtra(RtmpCameraStreamService.EXTRA_ENDPOINT, endpoint)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            showStatus("Preparando la emisión en segundo plano…", COLOR_WARNING)
             bitrateStatus.text = "Bitrate enviado: —"
-            setStreamingControls(true)
-            current.startStream(endpoint)
+            setStreamingControls(true, true)
+        } catch (_: SecurityException) {
+            setStreamingControls(false, true)
+            showStatus("Android bloqueó el inicio del servicio de emisión.", COLOR_ERROR)
         } catch (_: Exception) {
-            setStreamingControls(false)
-            showStatus("No se pudo iniciar la emisión. Revisa el destino y el perfil.", COLOR_ERROR)
+            setStreamingControls(false, true)
+            showStatus("No se pudo iniciar el servicio de emisión.", COLOR_ERROR)
         }
     }
 
     private fun stopStreaming() {
-        try {
-            if (stream?.isStreaming == true) stream?.stopStream()
-            setStreamingControls(false)
-            showStatus("Emisión detenida", COLOR_MUTED)
-            bitrateStatus.text = "Bitrate enviado: —"
-        } catch (_: Exception) {
-            showStatus("No se pudo detener limpiamente la emisión.", COLOR_ERROR)
-        }
+        streamService?.stopStreamFromActivity()
     }
 
     private fun switchCamera() {
-        try {
-            cameraSource?.switchCamera()
-        } catch (_: Exception) {
-            showStatus("No se pudo cambiar de cámara.", COLOR_ERROR)
-        }
+        streamService?.switchCamera()
     }
 
-    private fun setStreamingControls(active: Boolean) {
-        startButton.isEnabled = !active && stream != null
+    private fun setStreamingControls(active: Boolean, ready: Boolean = streamService?.isReady() == true) {
+        startButton.isEnabled = ready && !active
         stopButton.isEnabled = active
-        switchCameraButton.isEnabled = stream != null
+        switchCameraButton.isEnabled = ready
     }
 
     private fun showStatus(message: String, color: Int) {
@@ -318,34 +293,24 @@ class RtmpStudioActivity : Activity() {
         }
     }
 
-    private fun releaseResources() {
-        val current = stream
-        stream = null
-        cameraSource = null
-        try { current?.release() } catch (_: Exception) { }
-        if (::startButton.isInitialized) setStreamingControls(false)
-    }
-
     override fun onStop() {
-        releaseResources()
+        streamService?.setListener(null)
+        if (serviceBound) {
+            unbindService(serviceConnection)
+            serviceBound = false
+        }
+        streamService = null
         if (::keyInput.isInitialized) keyInput.text?.clear()
         super.onStop()
     }
 
     override fun onDestroy() {
-        releaseResources()
+        streamService?.setListener(null)
         super.onDestroy()
     }
 
     companion object {
         private const val PERMISSION_REQUEST = 401
-        private const val VIDEO_WIDTH = 1280
-        private const val VIDEO_HEIGHT = 720
-        private const val VIDEO_BITRATE = 2_500_000
-        private const val VIDEO_FPS = 30
-        private const val AUDIO_SAMPLE_RATE = 44_100
-        private const val AUDIO_BITRATE = 128_000
-
         private val COLOR_BACKGROUND = Color.rgb(15, 19, 27)
         private val COLOR_TEXT = Color.rgb(224, 231, 241)
         private val COLOR_MUTED = Color.rgb(160, 174, 195)
