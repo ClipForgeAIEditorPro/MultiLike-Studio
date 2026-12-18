@@ -200,9 +200,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         } catch (_: SecurityException) {
             publishStatus("Android bloqueó el acceso a cámara o micrófono.", UiState.ERROR)
             stopForegroundSession()
+            stopSelf()
         } catch (_: Exception) {
             publishStatus("No se pudo iniciar la emisión. Revisa el destino y el perfil.", UiState.ERROR)
             stopForegroundSession()
+            stopSelf()
         }
     }
 
