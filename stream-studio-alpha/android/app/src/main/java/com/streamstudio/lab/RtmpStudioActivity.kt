@@ -70,12 +70,14 @@ class RtmpStudioActivity : Activity() {
             val localBinder = binder as? RtmpCameraStreamService.LocalBinder ?: return
             val service = localBinder.getService()
             streamService = service
+            service.setStudioVisible(activityResumed)
             service.setListener(streamListener)
             service.attachPreview(preview)
             setStreamingControls(service.isStreaming(), service.isReady())
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            streamService?.setStudioVisible(false)
             streamService = null
             showStatus("Servicio de emisión desconectado.", COLOR_ERROR)
             setStreamingControls(false, false)
@@ -92,6 +94,7 @@ class RtmpStudioActivity : Activity() {
     private lateinit var screenCaptureButton: Button
     private lateinit var returnCameraButton: Button
     private var screenCaptureActive = false
+    private var activityResumed = false
 
     private val permissions = arrayOf(
         Manifest.permission.CAMERA,
@@ -381,7 +384,21 @@ class RtmpStudioActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        streamService?.setStudioVisible(true)
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        streamService?.setStudioVisible(false)
+        super.onPause()
+    }
+
     override fun onStop() {
+        activityResumed = false
+        streamService?.setStudioVisible(false)
         streamService?.setListener(null)
         if (serviceBound) {
             unbindService(serviceConnection)
