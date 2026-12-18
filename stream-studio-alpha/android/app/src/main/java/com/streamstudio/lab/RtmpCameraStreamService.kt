@@ -1,0 +1,399 @@
+package com.streamstudio.lab
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.view.SurfaceView
+import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.sources.audio.MicrophoneSource
+import com.pedro.encoder.input.sources.video.Camera2Source
+import com.pedro.library.rtmp.RtmpStream
+
+/**
+ * Owns the camera, microphone and RTMP encoder independently of the Activity.
+ * The service is promoted to foreground only after the user explicitly starts a stream.
+ */
+class RtmpCameraStreamService : Service(), ConnectChecker {
+
+    enum class UiState { READY, CONNECTING, LIVE, WARNING, ERROR, STOPPED }
+
+    interface Listener {
+        fun onStatus(message: String, state: UiState)
+        fun onBitrate(kbps: Long)
+        fun onStreamStateChanged(ready: Boolean, streaming: Boolean)
+    }
+
+    inner class LocalBinder : Binder() {
+        fun getService(): RtmpCameraStreamService = this@RtmpCameraStreamService
+    }
+
+    private val binder = LocalBinder()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var listener: Listener? = null
+    private var stream: RtmpStream? = null
+    private var cameraSource: Camera2Source? = null
+    private var prepared = false
+    private var foreground = false
+    private var lastStatus = "Preparando cámara…"
+    private var lastUiState = UiState.WARNING
+    private var lastBitrateKbps = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopAndRelease()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> {
+                val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)?.trim().orEmpty()
+                if (endpoint.isBlank()) {
+                    publishStatus("No se recibió un destino RTMP válido.", UiState.ERROR)
+                    stopForegroundSession()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (!promoteToForeground()) {
+                    publishStatus("Android no permitió iniciar el servicio de emisión.", UiState.ERROR)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                if (!initializeStream()) {
+                    updateNotification("No se pudo preparar la cámara o el micrófono.")
+                    stopForegroundSession()
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                startStreamInternal(endpoint)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    fun setListener(value: Listener?) {
+        listener = value
+        value?.let { target ->
+            mainHandler.post {
+                if (listener === target) {
+                    target.onStatus(lastStatus, lastUiState)
+                    target.onBitrate(lastBitrateKbps)
+                    target.onStreamStateChanged(prepared, stream?.isStreaming == true)
+                }
+            }
+        }
+    }
+
+    fun isReady(): Boolean = prepared
+
+    fun isStreaming(): Boolean = stream?.isStreaming == true
+
+    fun attachPreview(surfaceView: SurfaceView) {
+        if (!initializeStream()) return
+        val current = stream ?: return
+        if (current.isOnPreview) return
+        try {
+            current.startPreview(surfaceView, true)
+            publishStatus("Cámara lista. Configura el servidor para emitir.", UiState.READY)
+            publishStreamState()
+        } catch (_: SecurityException) {
+            publishStatus("No hay permiso para acceder a la cámara.", UiState.ERROR)
+        } catch (_: Exception) {
+            publishStatus("No se pudo iniciar la vista previa de la cámara.", UiState.ERROR)
+        }
+    }
+
+    fun switchCamera() {
+        try {
+            cameraSource?.switchCamera()
+        } catch (_: Exception) {
+            publishStatus("No se pudo cambiar de cámara.", UiState.ERROR)
+        }
+    }
+
+    fun stopStreamFromActivity() {
+        val current = stream
+        try {
+            if (current?.isStreaming == true) current.stopStream()
+            publishStatus("Emisión detenida", UiState.STOPPED)
+            lastBitrateKbps = 0L
+            publishBitrate()
+            publishStreamState()
+        } catch (_: Exception) {
+            publishStatus("No se pudo detener limpiamente la emisión.", UiState.ERROR)
+        } finally {
+            stopForegroundSession()
+            stopSelf()
+        }
+    }
+
+    private fun initializeStream(): Boolean {
+        if (prepared && stream != null) return true
+        if (
+            checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+        ) {
+            publishStatus("Se necesitan permisos de cámara y micrófono.", UiState.ERROR)
+            return false
+        }
+
+        var candidate: RtmpStream? = null
+        try {
+            val source = Camera2Source(applicationContext)
+            candidate = RtmpStream(applicationContext, this, source, MicrophoneSource())
+            if (!candidate.prepareVideo(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_BITRATE, VIDEO_FPS)) {
+                candidate.release()
+                publishStatus("El codificador no admite el perfil de video inicial.", UiState.ERROR)
+                return false
+            }
+            if (!candidate.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)) {
+                candidate.release()
+                publishStatus("No se pudo preparar el codificador de audio.", UiState.ERROR)
+                return false
+            }
+            stream = candidate
+            cameraSource = source
+            prepared = true
+            publishStatus("Cámara lista. Configura el servidor para emitir.", UiState.READY)
+            publishStreamState()
+            return true
+        } catch (_: SecurityException) {
+            candidate?.release()
+            publishStatus("Permiso de cámara o micrófono denegado.", UiState.ERROR)
+        } catch (_: Exception) {
+            candidate?.release()
+            publishStatus("No se pudo preparar la cámara. Comprueba si otra app la está usando.", UiState.ERROR)
+        }
+        return false
+    }
+
+    private fun startStreamInternal(endpoint: String) {
+        val current = stream ?: return
+        if (current.isStreaming) {
+            publishStatus("Ya hay una conexión en curso. Deténla antes de volver a iniciar.", UiState.WARNING)
+            publishStreamState()
+            return
+        }
+        try {
+            lastBitrateKbps = 0L
+            publishBitrate()
+            publishStatus("Conectando al servidor…", UiState.CONNECTING)
+            updateNotification("Conectando al servidor…")
+            current.startStream(endpoint)
+            publishStreamState()
+        } catch (_: SecurityException) {
+            publishStatus("Android bloqueó el acceso a cámara o micrófono.", UiState.ERROR)
+            stopForegroundSession()
+        } catch (_: Exception) {
+            publishStatus("No se pudo iniciar la emisión. Revisa el destino y el perfil.", UiState.ERROR)
+            stopForegroundSession()
+        }
+    }
+
+    private fun promoteToForeground(): Boolean {
+        return try {
+            val notification = buildNotification("Preparando emisión…")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                startForeground(NOTIFICATION_ID, notification, types)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            foreground = true
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Emisión en directo",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Estado de la transmisión de MultiLike Studio."
+                setShowBadge(false)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        val stopIntent = Intent(this, RtmpCameraStreamService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            STOP_REQUEST_CODE,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = Intent(this, RtmpStudioActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            this,
+            OPEN_REQUEST_CODE,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_multilike)
+            .setContentTitle("MultiLike Studio")
+            .setContentText(message)
+            .setContentIntent(openPendingIntent)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_media_pause, "Detener", stopPendingIntent)
+            .build()
+    }
+
+    private fun updateNotification(message: String) {
+        if (!foreground) return
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification(message))
+    }
+
+    private fun stopForegroundSession() {
+        if (!foreground) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+    }
+
+    private fun stopAndRelease() {
+        val current = stream
+        try {
+            if (current?.isStreaming == true) current.stopStream()
+            current?.release()
+        } catch (_: Exception) {
+            // Best-effort release during an explicit stop request.
+        } finally {
+            stream = null
+            cameraSource = null
+            prepared = false
+            publishStatus("Emisión detenida", UiState.STOPPED)
+            lastBitrateKbps = 0L
+            publishBitrate()
+            publishStreamState()
+            stopForegroundSession()
+            stopSelf()
+        }
+    }
+
+    private fun publishStatus(message: String, state: UiState) {
+        lastStatus = message
+        lastUiState = state
+        mainHandler.post { listener?.onStatus(message, state) }
+        if (foreground) updateNotification(notificationMessage(message, state))
+    }
+
+    private fun notificationMessage(message: String, state: UiState): String =
+        when (state) {
+            UiState.LIVE -> "En directo · Cámara y micrófono activos"
+            UiState.CONNECTING -> "Conectando al servidor…"
+            UiState.ERROR -> "Problema de emisión · Abre la app para revisar"
+            UiState.WARNING -> message
+            UiState.READY -> "Cámara preparada"
+            UiState.STOPPED -> "Emisión detenida"
+        }
+
+    private fun publishBitrate() {
+        val value = lastBitrateKbps
+        mainHandler.post { listener?.onBitrate(value) }
+    }
+
+    private fun publishStreamState() {
+        val ready = prepared
+        val active = stream?.isStreaming == true
+        mainHandler.post { listener?.onStreamStateChanged(ready, active) }
+    }
+
+    override fun onConnectionStarted(url: String) {
+        // Never expose or log the URL because it may contain the private stream key.
+        publishStatus("Conectando al servidor…", UiState.CONNECTING)
+    }
+
+    override fun onConnectionSuccess() {
+        publishStatus("Conexión RTMP activa", UiState.LIVE)
+        publishStreamState()
+    }
+
+    override fun onConnectionFailed(reason: String) {
+        // Provider/library messages can contain the endpoint. Keep diagnostics credential-safe.
+        publishStatus("No se pudo conectar. Revisa servidor, clave y conexión.", UiState.ERROR)
+        publishStreamState()
+    }
+
+    override fun onDisconnect() {
+        publishStatus("Desconectado del servidor", UiState.STOPPED)
+        publishStreamState()
+    }
+
+    override fun onAuthError() {
+        publishStatus("Autenticación rechazada. Revisa la clave.", UiState.ERROR)
+        publishStreamState()
+    }
+
+    override fun onAuthSuccess() {
+        publishStatus("Autenticación aceptada", UiState.LIVE)
+    }
+
+    override fun onNewBitrate(bitrate: Long) {
+        lastBitrateKbps = (bitrate / 1000L).coerceAtLeast(0L)
+        publishBitrate()
+    }
+
+    override fun onDestroy() {
+        stopForegroundSession()
+        try {
+            stream?.release()
+        } catch (_: Exception) {
+            // The system may destroy the process while an encoder is shutting down.
+        }
+        stream = null
+        cameraSource = null
+        prepared = false
+        listener = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.streamstudio.lab.action.START_RTMP"
+        const val ACTION_STOP = "com.streamstudio.lab.action.STOP_RTMP"
+        const val EXTRA_ENDPOINT = "com.streamstudio.lab.extra.RTMP_ENDPOINT"
+
+        private const val CHANNEL_ID = "multilike_stream"
+        private const val NOTIFICATION_ID = 7301
+        private const val OPEN_REQUEST_CODE = 7302
+        private const val STOP_REQUEST_CODE = 7303
+
+        private const val VIDEO_WIDTH = 1280
+        private const val VIDEO_HEIGHT = 720
+        private const val VIDEO_BITRATE = 2_500_000
+        private const val VIDEO_FPS = 30
+        private const val AUDIO_SAMPLE_RATE = 44_100
+        private const val AUDIO_BITRATE = 128_000
+    }
+}
