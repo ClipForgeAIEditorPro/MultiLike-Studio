@@ -23,7 +23,9 @@ internal object RtmpRetryPolicy {
                 normalized.contains("auth") ||
                 normalized.contains("401") ||
                 normalized.contains("403") ||
-                normalized.contains("publish.badname")
+                normalized.contains("publish.badname") ||
+                normalized.contains("connect.rejected") ||
+                normalized.contains("rejected")
             )
     }
 }
