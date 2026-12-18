@@ -157,7 +157,8 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             current.changeVideoSource(source)
             cameraSource = source
             clearProjectionState(stopProjection = true)
-            promoteToForeground(screenCapture = false)
+            if (current.isStreaming) promoteToForeground(screenCapture = false)
+            else stopForegroundSession()
             publishStatus("Volviste a la cámara del teléfono.", UiState.READY)
             publishStreamState()
         } catch (_: SecurityException) {
