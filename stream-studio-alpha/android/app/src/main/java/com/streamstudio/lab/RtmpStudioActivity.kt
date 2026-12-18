@@ -9,6 +9,8 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.text.InputType
@@ -55,6 +57,12 @@ class RtmpStudioActivity : Activity() {
         override fun onStreamStateChanged(ready: Boolean, streaming: Boolean) {
             setStreamingControls(streaming, ready)
         }
+
+        override fun onCaptureSourceChanged(screenCapture: Boolean) {
+            screenCaptureActive = screenCapture
+            if (::screenCaptureButton.isInitialized) screenCaptureButton.isEnabled = !screenCapture
+            if (::returnCameraButton.isInitialized) returnCameraButton.isEnabled = screenCapture
+        }
     }
 
     private val serviceConnection = object : ServiceConnection {
@@ -81,6 +89,9 @@ class RtmpStudioActivity : Activity() {
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
     private lateinit var switchCameraButton: Button
+    private lateinit var screenCaptureButton: Button
+    private lateinit var returnCameraButton: Button
+    private var screenCaptureActive = false
 
     private val permissions = arrayOf(
         Manifest.permission.CAMERA,
@@ -209,11 +220,21 @@ class RtmpStudioActivity : Activity() {
         startButton = makeButton("Iniciar emisión", COLOR_BUTTON_START) { startStreaming() }
         stopButton = makeButton("Detener emisión", COLOR_BUTTON_STOP) { stopStreaming() }
         switchCameraButton = makeButton("Cambiar cámara", COLOR_BUTTON_SECONDARY) { switchCamera() }
+        screenCaptureButton = makeButton("Capturar pantalla / juego", COLOR_BUTTON_SECONDARY) {
+            requestScreenCapture()
+        }
+        returnCameraButton = makeButton("Volver a cámara", COLOR_BUTTON_SECONDARY) {
+            streamService?.switchToCamera()
+        }
         content.addView(startButton, buttonParams())
         content.addView(stopButton, buttonParams())
         content.addView(switchCameraButton, buttonParams())
+        content.addView(screenCaptureButton, buttonParams())
+        content.addView(returnCameraButton, buttonParams())
         stopButton.isEnabled = false
         startButton.isEnabled = false
+        screenCaptureButton.isEnabled = false
+        returnCameraButton.isEnabled = false
 
         page.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -300,6 +321,43 @@ class RtmpStudioActivity : Activity() {
         }
     }
 
+    private fun requestScreenCapture() {
+        if (!hasCapturePermissions()) {
+            showStatus("Concede cámara y micrófono antes de iniciar el estudio.", COLOR_ERROR)
+            return
+        }
+        try {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST)
+        } catch (_: Exception) {
+            showStatus("No se pudo abrir el permiso de captura de Android.", COLOR_ERROR)
+        }
+    }
+
+    @Deprecated("Activity result API used for compatibility with the current lab Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SCREEN_CAPTURE_REQUEST) return
+        if (resultCode != RESULT_OK || data == null) {
+            showStatus("Cancelaste la captura de pantalla.", COLOR_WARNING)
+            return
+        }
+        try {
+            val intent = Intent(this, RtmpCameraStreamService::class.java).apply {
+                action = RtmpCameraStreamService.ACTION_ENABLE_SCREEN_CAPTURE
+                putExtra(RtmpCameraStreamService.EXTRA_PROJECTION_RESULT_CODE, resultCode)
+                putExtra(RtmpCameraStreamService.EXTRA_PROJECTION_RESULT_DATA, data)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+            showStatus("Activando captura de pantalla…", COLOR_WARNING)
+        } catch (_: SecurityException) {
+            showStatus("Android bloqueó el inicio de la captura de pantalla.", COLOR_ERROR)
+        } catch (_: Exception) {
+            showStatus("No se pudo iniciar el servicio de captura.", COLOR_ERROR)
+        }
+    }
+
     private fun stopStreaming() {
         streamService?.stopStreamFromActivity()
     }
@@ -311,7 +369,9 @@ class RtmpStudioActivity : Activity() {
     private fun setStreamingControls(active: Boolean, ready: Boolean = streamService?.isReady() == true) {
         startButton.isEnabled = ready && !active
         stopButton.isEnabled = active
-        switchCameraButton.isEnabled = ready
+        switchCameraButton.isEnabled = ready && !screenCaptureActive
+        screenCaptureButton.isEnabled = ready && !screenCaptureActive
+        returnCameraButton.isEnabled = ready && screenCaptureActive
     }
 
     private fun showStatus(message: String, color: Int) {
@@ -340,6 +400,7 @@ class RtmpStudioActivity : Activity() {
     companion object {
         private const val PERMISSION_REQUEST = 401
         private const val NOTIFICATION_PERMISSION_REQUEST = 402
+        private const val SCREEN_CAPTURE_REQUEST = 403
         private const val KEY_NOTIFICATION_PERMISSION_ASKED = "notification_permission_asked"
         private val COLOR_BACKGROUND = Color.rgb(15, 19, 27)
         private val COLOR_TEXT = Color.rgb(224, 231, 241)
