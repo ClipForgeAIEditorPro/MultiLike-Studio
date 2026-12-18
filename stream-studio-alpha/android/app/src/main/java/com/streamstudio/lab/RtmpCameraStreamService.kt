@@ -87,7 +87,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
-                if (!promoteToForeground()) {
+                if (!promoteToForeground(screenCapture = usingScreenCapture)) {
                     publishStatus("Android no permitió iniciar el servicio de emisión.", UiState.ERROR)
                     stopSelf(startId)
                     return START_NOT_STICKY
@@ -225,40 +225,26 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun handleProjectionStopped() {
         if (projectionStoppedHandled || !usingScreenCapture) return
         projectionStoppedHandled = true
-        val current = stream
+        // Ending a user-approved screen share must never silently switch the live output to camera.
         try {
-            val source = Camera2Source(applicationContext)
-            current?.changeVideoSource(source)
-            cameraSource = source
-            screenSource = null
-            usingScreenCapture = false
-            activeProjection = null
-            if (current != null) {
-                promoteToForeground(screenCapture = false)
-                publishStatus("La captura terminó. Volviste a la cámara.", UiState.WARNING)
-            } else {
-                stopForegroundSession()
-                publishStatus("La captura de pantalla terminó.", UiState.STOPPED)
-            }
+            stream?.stopStream()
+            stream?.release()
         } catch (_: Exception) {
-            try {
-                current?.stopStream()
-                current?.release()
-            } catch (_: Exception) {
-                // Keep the service shutdown best-effort after projection revocation.
-            }
-            stream = null
-            cameraSource = null
-            screenSource = null
-            activeProjection = null
-            usingScreenCapture = false
-            prepared = false
-            stopForegroundSession()
-            publishStatus("La captura terminó y el motor tuvo que detenerse.", UiState.ERROR)
-        } finally {
-            publishCaptureSourceChanged()
-            publishStreamState()
+            // Release is repeated best-effort in onDestroy if the stream remains allocated.
         }
+        stream = null
+        cameraSource = null
+        screenSource = null
+        activeProjection = null
+        usingScreenCapture = false
+        prepared = false
+        lastBitrateKbps = 0L
+        publishBitrate()
+        publishCaptureSourceChanged()
+        publishStreamState()
+        stopForegroundSession()
+        publishStatus("La captura de pantalla terminó. Se detuvo la emisión por privacidad.", UiState.STOPPED)
+        stopSelf()
     }
 
     private fun publishCaptureSourceChanged() {
