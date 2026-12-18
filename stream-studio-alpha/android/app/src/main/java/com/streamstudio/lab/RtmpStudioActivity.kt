@@ -27,6 +27,10 @@ class RtmpStudioActivity : Activity() {
     private var streamService: RtmpCameraStreamService? = null
     private var serviceBound = false
 
+    private val permissionPreferences by lazy {
+        getSharedPreferences("multilike_permissions", MODE_PRIVATE)
+    }
+
     private val streamListener = object : RtmpCameraStreamService.Listener {
         override fun onStatus(message: String, state: RtmpCameraStreamService.UiState) {
             val color = when (state) {
@@ -101,8 +105,23 @@ class RtmpStudioActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        if (hasCapturePermissions()) bindStreamService()
+        if (hasCapturePermissions()) requestNotificationPermissionThenBind()
         else requestPermissions(permissions, PERMISSION_REQUEST)
+    }
+
+    private fun requestNotificationPermissionThenBind() {
+        if (
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !permissionPreferences.getBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, false)
+        ) {
+            requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_PERMISSION_REQUEST
+            )
+        } else {
+            bindStreamService()
+        }
     }
 
     private fun bindStreamService() {
@@ -229,9 +248,18 @@ class RtmpStudioActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, requested, grantResults)
-        if (requestCode == PERMISSION_REQUEST) {
-            if (hasCapturePermissions()) bindStreamService()
-            else showStatus("Se necesitan cámara y micrófono para emitir.", COLOR_ERROR)
+        when (requestCode) {
+            PERMISSION_REQUEST -> {
+                if (hasCapturePermissions()) requestNotificationPermissionThenBind()
+                else showStatus("Se necesitan cámara y micrófono para emitir.", COLOR_ERROR)
+            }
+            NOTIFICATION_PERMISSION_REQUEST -> {
+                permissionPreferences.edit()
+                    .putBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, true)
+                    .apply()
+                // Notifications are optional for streaming; the in-app Stop control remains available.
+                bindStreamService()
+            }
         }
     }
 
@@ -311,6 +339,8 @@ class RtmpStudioActivity : Activity() {
 
     companion object {
         private const val PERMISSION_REQUEST = 401
+        private const val NOTIFICATION_PERMISSION_REQUEST = 402
+        private const val KEY_NOTIFICATION_PERMISSION_ASKED = "notification_permission_asked"
         private val COLOR_BACKGROUND = Color.rgb(15, 19, 27)
         private val COLOR_TEXT = Color.rgb(224, 231, 241)
         private val COLOR_MUTED = Color.rgb(160, 174, 195)
