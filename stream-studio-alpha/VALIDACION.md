@@ -36,4 +36,4 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - El audio sigue usando micrófono; captura de audio interno del juego no incluida en este bloque.
 - Añadido `FOREGROUND_SERVICE_MEDIA_PROJECTION` y tipo `mediaProjection` al servicio.
 - Versión Android configurada en `0.5.0-lab` (`versionCode 5`).
-- CI de Android pendiente para el commit con MediaProjection. Sin prueba física: permiso real, selección app/pantalla, orientación, retorno a cámara, parada desde el control de Android y recepción RTMP en el Motorola.
+- `Android lab APK`, ejecución 50384834318, commit `781bbdc`: `:app:testDebugUnitTest`, `:app:assembleDebug` con R8 y publicación del artefacto `studio-lab-apk` completados correctamente. APK generado y verificado localmente como paquete ZIP válido. La compilación no sustituye la prueba física: siguen pendientes permiso real, selección app/pantalla, orientación, retorno a cámara, parada desde el control de Android y recepción RTMP en el Motorola.
