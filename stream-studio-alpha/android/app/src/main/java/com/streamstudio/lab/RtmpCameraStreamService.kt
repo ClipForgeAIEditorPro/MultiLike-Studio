@@ -257,11 +257,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                 if (!initializeStream()) throw IllegalStateException("No se pudo preparar el motor de emisión.")
                 stream ?: throw IllegalStateException("El motor de emisión no está disponible.")
             }
-            current.changeVideoSource(source)
             activeProjection = acquiredProjection
             screenSource = source
             usingScreenCapture = true
             projectionStoppedHandled = false
+            current.changeVideoSource(source)
 
             var audioMessage = "Audio desde micrófono"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
