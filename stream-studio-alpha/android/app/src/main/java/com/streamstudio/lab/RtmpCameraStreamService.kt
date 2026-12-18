@@ -190,13 +190,14 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         var projection: MediaProjection? = null
         try {
             val manager = getSystemService(MediaProjectionManager::class.java)
-            projection = manager.getMediaProjection(resultCode, resultData)
+            val acquiredProjection = manager.getMediaProjection(resultCode, resultData)
+            projection = acquiredProjection
             val sourceCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     mainHandler.post { handleProjectionStopped() }
                 }
             }
-            val source = ScreenSource(applicationContext, projection, sourceCallback)
+            val source = ScreenSource(applicationContext, acquiredProjection, sourceCallback)
             val current = stream ?: run {
                 if (!initializeStream()) throw IllegalStateException("No se pudo preparar el motor de emisión.")
                 stream ?: throw IllegalStateException("El motor de emisión no está disponible.")
