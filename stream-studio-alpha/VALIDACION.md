@@ -71,3 +71,5 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Pruebas unitarias nuevas en `RtmpRetryPolicyTest`: backoff, límite, errores no reintentables y fallos transitorios.
 - Versión Android configurada en `0.7.0-lab` (`versionCode 7`).
 - CI pendiente para el commit final. Prueba física pendiente en Motorola: apagar Wi-Fi/datos, recuperar conexión antes del límite, agotar intentos, probar clave incorrecta, detener durante reconexión y combinar desconexión con MediaProjection.
+
+- `Android lab APK`, ejecución 50388019066, commit `5c28edc`: tests unitarios, `assembleDebug` con R8 y publicación de artefacto completados correctamente. APK 0.7.0 descargado y comprobado (SHA-256 `d15e8acac8780fd081b992b85676bce3b68cca47dcb4f42c0619d29705423505`).
