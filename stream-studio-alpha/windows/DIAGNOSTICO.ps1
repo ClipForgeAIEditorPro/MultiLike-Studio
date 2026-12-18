@@ -25,6 +25,7 @@ $report = [ordered]@{
     ffmpeg = [bool]$ff
     mediamtx = [bool]$mtx
     adb = [bool]$adb
+    system_audio_helper = (Test-Path (Join-Path $PSScriptRoot 'tools\multilike-audio.exe'))
     usb_ready = ($state.ok -and $state.output.Trim() -eq 'device')
     desktop_duplication_available = ($filters.ok -and $filters.output -match '\bddagrab\b')
     qsv_listed = ($encoders.ok -and $encoders.output -match '\bh264_qsv\b')
