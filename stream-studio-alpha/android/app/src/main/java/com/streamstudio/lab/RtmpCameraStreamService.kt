@@ -132,12 +132,20 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         try {
             if (current?.isStreaming == true) current.stopStream()
             publishStatus("Emisión detenida", UiState.STOPPED)
+        } catch (_: Exception) {
+            try {
+                current?.release()
+            } catch (_: Exception) {
+                // Keep shutdown best-effort if the encoder is already in an error state.
+            }
+            stream = null
+            cameraSource = null
+            prepared = false
+            publishStatus("No se pudo detener limpiamente la emisión. Se liberó el motor.", UiState.ERROR)
+        } finally {
             lastBitrateKbps = 0L
             publishBitrate()
             publishStreamState()
-        } catch (_: Exception) {
-            publishStatus("No se pudo detener limpiamente la emisión.", UiState.ERROR)
-        } finally {
             stopForegroundSession()
             stopSelf()
         }
