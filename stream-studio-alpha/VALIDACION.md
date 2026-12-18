@@ -59,3 +59,15 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Se añadieron pruebas unitarias a `RtmpRetryPolicyTest` para tiempos, límite de intentos, errores no reintentables y fallos transitorios.
 - Versión Android configurada en `0.7.0-lab` (`versionCode 7`).
 - CI Android para este commit pendiente. Prueba física pendiente en Motorola: apagar Wi-Fi/datos durante emisión, recuperar conexión antes del límite, probar agotamiento, credenciales incorrectas, parada manual durante un reintento y comportamiento con MediaProjection activa.
+
+
+## 0.7 — reconexión RTMP con backoff
+- Configurado el cliente RootEncoder con hasta cinco reintentos por sesión, detección de fallo de lectura y pings RTMP.
+- Espera exponencial: 1 s, 2 s, 4 s, 8 s y 8 s; el presupuesto se reinicia al recuperar conexión.
+- No reintenta destinos mal formados, fallos de autenticación, 401/403 ni rechazos explícitos del servidor.
+- Parada manual, acción de notificación y revocación de MediaProjection desactivan reintentos antes de desconectar.
+- Al agotarse los reintentos se detiene el encoder y se libera MediaProjection; el estudio queda preparado para un inicio manual.
+- Los mensajes de reconexión nunca incluyen URL ni clave RTMP.
+- Pruebas unitarias nuevas en `RtmpRetryPolicyTest`: backoff, límite, errores no reintentables y fallos transitorios.
+- Versión Android configurada en `0.7.0-lab` (`versionCode 7`).
+- CI pendiente para el commit final. Prueba física pendiente en Motorola: apagar Wi-Fi/datos, recuperar conexión antes del límite, agotar intentos, probar clave incorrecta, detener durante reconexión y combinar desconexión con MediaProjection.
