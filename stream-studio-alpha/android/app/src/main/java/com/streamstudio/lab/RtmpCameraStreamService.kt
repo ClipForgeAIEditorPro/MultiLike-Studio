@@ -364,12 +364,15 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                 if (screenCapture) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                 if (!screenCapture || cameraAlsoActive) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 startForeground(NOTIFICATION_ID, notification, types)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && screenCapture) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // API 29 supports MediaProjection FGS, but camera/microphone types are API 30+.
+                // Pass an explicit type so the manifest's full union is not selected implicitly.
+                val types = if (screenCapture) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                )
+                } else {
+                    0
+                }
+                startForeground(NOTIFICATION_ID, notification, types)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
