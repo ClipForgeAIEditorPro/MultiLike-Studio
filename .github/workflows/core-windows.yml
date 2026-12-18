@@ -1,0 +1,30 @@
+name: Core Windows
+on:
+  push:
+    branches: ['studio/core-engine']
+  workflow_dispatch:
+jobs:
+  native-core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate PowerShell syntax
+        shell: powershell
+        run: |
+          Get-ChildItem stream-studio-alpha/windows -Filter *.ps1 | ForEach-Object {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }
+      - name: Build WASAPI helper
+        run: |
+          cmake -S stream-studio-alpha/windows/audio-loopback -B build/audio -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/audio --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multilike-audio-windows-x64
+          path: build/audio/Release/multilike-audio.exe
+          if-no-files-found: error
