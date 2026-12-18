@@ -183,7 +183,7 @@ class RtmpStudioActivity : Activity() {
             setPadding(0, dp(12), 0, dp(4))
         })
         content.addView(label(
-            "Mantén esta pantalla abierta durante la emisión. Prueba primero con un destino privado.",
+            "La emisión puede continuar al pasar a segundo plano. Prueba primero con un destino privado.",
             12f
         ).apply { setTextColor(COLOR_MUTED) })
 
