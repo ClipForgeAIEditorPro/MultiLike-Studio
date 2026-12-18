@@ -237,12 +237,38 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun handleProjectionStopped() {
         if (projectionStoppedHandled || !usingScreenCapture) return
         projectionStoppedHandled = true
-        // Ending a user-approved screen share must never silently switch the live output to camera.
+        val current = stream
+        val previewWasAttached = current?.isOnPreview == true
         try {
-            stream?.stopStream()
-            stream?.release()
+            // Stop the network output first. A system-revoked screen share must never
+            // switch to camera while the RTMP destination is still receiving frames.
+            if (current?.isStreaming == true) current.stopStream()
+            if (current != null && previewWasAttached) {
+                val source = Camera2Source(applicationContext)
+                current.changeVideoSource(source)
+                cameraSource = source
+                screenSource = null
+                activeProjection = null // Android already stopped this projection.
+                usingScreenCapture = false
+                prepared = true
+                lastBitrateKbps = 0L
+                publishBitrate()
+                stopForegroundSession()
+                publishStatus("La captura terminó. Emisión detenida; cámara lista para continuar.", UiState.WARNING)
+                publishCaptureSourceChanged()
+                publishStreamState()
+                return
+            }
+            current?.release()
         } catch (_: Exception) {
-            // Release is repeated best-effort in onDestroy if the stream remains allocated.
+            try {
+                current?.release()
+            } catch (_: Exception) {
+                // Keep shutdown best-effort after system revocation.
+            }
+            stream = null
+            cameraSource = null
+            prepared = false
         }
         stream = null
         cameraSource = null
@@ -255,7 +281,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         publishCaptureSourceChanged()
         publishStreamState()
         stopForegroundSession()
-        publishStatus("La captura de pantalla terminó. Se detuvo la emisión por privacidad.", UiState.STOPPED)
+        publishStatus("La captura de pantalla terminó y se liberaron los recursos.", UiState.STOPPED)
         stopSelf()
     }
 
