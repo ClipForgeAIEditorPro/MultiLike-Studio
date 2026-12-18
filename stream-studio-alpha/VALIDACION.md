@@ -27,3 +27,13 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Pendiente de prueba física: empezar RTMP, enviar la app al fondo/bloquear pantalla, reabrir el estudio, confirmar continuidad de recepción y detener desde la notificación. Probar también rechazo de permisos y desconexión de red. No declarar validado segundo plano ni estabilidad hasta realizarlo en el Motorola.
 
 - Se detectó que RootEncoder 2.8.2 registra comandos RTMP que pueden contener el nombre de flujo. La app ahora activa R8 también en `debug` y aplica reglas para retirar las llamadas `android.util.Log` en `debug` y `release`. El build CI actualizado debe confirmar que el APK se empaqueta correctamente con esas reglas; no distribuir el APK anterior a esta corrección.
+
+ 
+## 0.5 — captura de pantalla/juego con MediaProjection
+- Añadida acción **Capturar pantalla / juego** con consentimiento del sistema Android por sesión.
+- El servicio inicia el tipo foreground `mediaProjection` antes de recuperar el token y conecta `ScreenSource` a la misma salida RTMP mediante `changeVideoSource` de RootEncoder.
+- Añadido retorno explícito a cámara. Si Android termina la proyección (control de sistema, bloqueo o revocación), la salida RTMP se detiene por privacidad; no cambia automáticamente a la cámara.
+- El audio sigue usando micrófono; captura de audio interno del juego no incluida en este bloque.
+- Añadido `FOREGROUND_SERVICE_MEDIA_PROJECTION` y tipo `mediaProjection` al servicio.
+- Versión Android configurada en `0.5.0-lab` (`versionCode 5`).
+- CI de Android pendiente para el commit con MediaProjection. Sin prueba física: permiso real, selección app/pantalla, orientación, retorno a cámara, parada desde el control de Android y recepción RTMP en el Motorola.
