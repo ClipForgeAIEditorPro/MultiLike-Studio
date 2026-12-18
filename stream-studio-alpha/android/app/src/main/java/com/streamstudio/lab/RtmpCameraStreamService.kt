@@ -53,6 +53,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var terminalConnectionFailure = false
     private var terminalFailureMessage: String? = null
     private var reconnectAttempts = 0
+    private var activeVideoProfile: RtmpVideoProfile? = null
     private var cameraSource: Camera2Source? = null
     private var screenSource: ScreenSource? = null
     private var mixAudioSource: MixAudioSource? = null
@@ -451,12 +452,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             lastBitrateKbps = 0L
             publishBitrate()
             publishStreamState()
-            stopForegroundSession()
-            stopSelf()
-        }
-    }
-
-    private fun initializeStream(): Boolean {
+            sto    private fun initializeStream(): Boolean {
         if (prepared && stream != null) return true
         if (
             checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
@@ -466,46 +462,92 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             return false
         }
 
-        var candidate: RtmpStream? = null
-        try {
-            val source = Camera2Source(applicationContext)
-            candidate = RtmpStream(applicationContext, this, source, MicrophoneSource())
-            if (!candidate.prepareVideo(VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_BITRATE, VIDEO_FPS)) {
-                candidate.release()
-                publishStatus("El codificador no admite el perfil de video inicial.", UiState.ERROR)
-                return false
-            }
-            if (!candidate.prepareAudio(
-                    AUDIO_SAMPLE_RATE,
-                    true,
-                    AUDIO_BITRATE,
-                    echoCanceler = true,
-                    noiseSuppressor = true
-                )) {
-                candidate.release()
-                publishStatus("No se pudo preparar el codificador de audio.", UiState.ERROR)
-                return false
-            }
-            val streamClient = candidate.getStreamClient() as? RtmpStreamClient
-                ?: throw IllegalStateException("El cliente RTMP no está disponible.")
-            streamClient.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
-            streamClient.shouldFailOnRead(true)
-            streamClient.shouldSendPings(true)
-            streamClient.setSocketTimeout(RTMP_SOCKET_TIMEOUT_MS)
+        var preparedCandidate: RtmpStream? = null
+        var preparedSource: Camera2Source? = null
+        var preparedClient: RtmpStreamClient? = null
+        var selectedProfile: RtmpVideoProfile? = null
 
-            stream = candidate
-            rtmpStreamClient = streamClient
-            cameraSource = source
-            prepared = true
-            publishStatus("Cámara lista. Configura el servidor para emitir.", UiState.READY)
+        for (profile in RtmpVideoProfilePolicy.candidates()) {
+            var candidate: RtmpStream? = null
+            try {
+                val source = Camera2Source(applicationContext)
+                candidate = RtmpStream(applicationContext, this, source, MicrophoneSource())
+                val videoReady = candidate.prepareVideo(
+                    profile.width,
+                    profile.height,
+                    profile.videoBitrate,
+                    profile.fps
+                )
+                if (!videoReady) {
+                    candidate.release()
+                    continue
+                }
+
+                if (!candidate.prepareAudio(
+                        AUDIO_SAMPLE_RATE,
+                        true,
+                        AUDIO_BITRATE,
+                        echoCanceler = true,
+                        noiseSuppressor = true
+                    )) {
+                    candidate.release()
+                    publishStatus("No se pudo preparar el codificador de audio.", UiState.ERROR)
+                    return false
+                }
+
+                val streamClient = candidate.getStreamClient() as? RtmpStreamClient
+                    ?: throw IllegalStateException("El cliente RTMP no está disponible.")
+                streamClient.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
+                streamClient.shouldFailOnRead(true)
+                streamClient.shouldSendPings(true)
+                streamClient.setSocketTimeout(RTMP_SOCKET_TIMEOUT_MS)
+
+                preparedCandidate = candidate
+                preparedSource = source
+                preparedClient = streamClient
+                selectedProfile = profile
+                break
+            } catch (_: SecurityException) {
+                candidate?.release()
+                publishStatus("Permiso de cámara o micrófono denegado.", UiState.ERROR)
+                return false
+            } catch (_: Exception) {
+                try {
+                    candidate?.release()
+                } catch (_: Exception) {
+                    // Release a failed encoder attempt before trying a lighter profile.
+                }
+            }
+        }
+
+        val finalCandidate = preparedCandidate
+        val finalSource = preparedSource
+        val finalClient = preparedClient
+        val finalProfile = selectedProfile
+        if (finalCandidate == null || finalSource == null || finalClient == null || finalProfile == null) {
+            activeVideoProfile = null
+            publishStatus(
+                "No se pudo preparar video. Se probaron 720p, 540p, 480p y 360p.",
+                UiState.ERROR
+            )
             publishStreamState()
-            return true
-        } catch (_: SecurityException) {
-            candidate?.release()
-            publishStatus("Permiso de cámara o micrófono denegado.", UiState.ERROR)
-        } catch (_: Exception) {
-            candidate?.release()
-            publishStatus("No se pudo preparar la cámara. Comprueba si otra app la está usando.", UiState.ERROR)
+            return false
+        }
+
+        stream = finalCandidate
+        rtmpStreamClient = finalClient
+        cameraSource = finalSource
+        activeVideoProfile = finalProfile
+        prepared = true
+        publishStatus(
+            "Cámara lista · ${finalProfile.label} (${finalProfile.width}×${finalProfile.height} a ${finalProfile.fps} fps).",
+            UiState.READY
+        )
+        publishStreamState()
+        return true
+    }
+
+ando.", UiState.ERROR)
         }
         return false
     }
@@ -525,8 +567,9 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             rtmpStreamClient?.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
             lastBitrateKbps = 0L
             publishBitrate()
-            publishStatus("Conectando al servidor…", UiState.CONNECTING)
-            updateNotification("Conectando al servidor…")
+            val profileLabel = activeVideoProfile?.let { " · ${it.label}" }.orEmpty()
+            publishStatus("Conectando al servidor$profileLabel…", UiState.CONNECTING)
+            updateNotification("Conectando al servidor$profileLabel…")
             current.startStream(endpoint)
             publishStreamState()
         } catch (_: SecurityException) {
@@ -871,10 +914,6 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         private const val OPEN_REQUEST_CODE = 7302
         private const val STOP_REQUEST_CODE = 7303
 
-        private const val VIDEO_WIDTH = 1280
-        private const val VIDEO_HEIGHT = 720
-        private const val VIDEO_BITRATE = 2_500_000
-        private const val VIDEO_FPS = 30
         private const val AUDIO_SAMPLE_RATE = 44_100
         private const val AUDIO_BITRATE = 128_000
         private const val RTMP_SOCKET_TIMEOUT_MS = 5_000L
