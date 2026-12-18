@@ -1,6 +1,6 @@
 # Streaming Studio — laboratorio 0.1 (nombre provisional)
 
-Primer bloque real de un estudio distribuido Windows → Android. No es todavía un estudio de emisión: la app Android recibe vídeo local, no tiene salida RTMP, editor ni multistream. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+Primer bloque real de un estudio distribuido Windows → Android. El laboratorio conserva la recepción RTSP de PC por USB y añade una primera salida RTMP desde la cámara + micrófono del teléfono (un destino a la vez, perfil inicial 720p30). Todavía no incluye captura de pantalla Android, editor de escenas ni multistream. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Prueba de extremo a extremo por USB
 
@@ -13,6 +13,15 @@ Primer bloque real de un estudio distribuido Windows → Android. No es todavía
 7. Opcionales: `-Monitor 1` (solo dup), `-Height 1080`, `-Fps 60`. Para enumerar entradas de audio DirectShow: `ffmpeg -list_devices true -f dshow -i dummy`. Usa `-AudioDevice "nombre exacto"` para un micrófono o una entrada Stereo Mix existente.
 8. Para audio del sistema instala el artefacto `multilike-audio-windows-x64` del workflow **Core Windows** en `windows/tools/multilike-audio.exe`. Ejecuta `INICIAR.cmd -SystemAudio` para capturar el audio de salida de Windows por WASAPI loopback; también puedes combinarlo con un micrófono mediante `-SystemAudio -AudioDevice "nombre exacto"`. El audio se mezcla a AAC 48 kHz en el mismo flujo RTSP. Requiere un dispositivo de salida de Windows activo. La sincronía A/V y el rendimiento aún requieren pruebas con hardware real.
 9. Si Ctrl+C no limpió el servidor, cierra únicamente el proceso mediamtx iniciado por esta prueba, y ejecuta `adb reverse --remove tcp:8554`. No abras puertos ni configures redirección del router.
+
+## Primera salida RTMP desde Android (laboratorio)
+
+1. En la pantalla principal pulsa **Abrir estudio RTMP** y concede Cámara y Micrófono. El laboratorio prepara H.264/AAC mediante MediaCodec/RootEncoder en 1280×720 a 30 fps, si el dispositivo admite ese perfil.
+2. Introduce el servidor de ingestión RTMP/RTMPS y la clave de transmisión en sus campos separados. La clave se mantiene solo en memoria mientras la pantalla está abierta; no se guarda en preferencias ni se escribe en los registros de la app.
+3. Pulsa **Iniciar emisión**. Usa primero una transmisión privada/no listada o un servidor de pruebas. La conexión activa indica que el servidor RTMP aceptó la sesión; confirma además la recepción en el panel del proveedor.
+4. La primera iteración transmite la cámara trasera/frontal y el micrófono a un solo destino. Mantén la pantalla del estudio abierta: todavía no hay servicio de primer plano para continuar transmitiendo al pasar a segundo plano. Al salir de la pantalla, la emisión se detiene y se liberan cámara y micrófono.
+
+Esta salida es una base de transporte, no el producto final. La captura de pantalla/juegos, audio interno, protección persistente de claves con Android Keystore, escenas, lienzos horizontal/vertical y destinos simultáneos quedan para iteraciones posteriores.
 
 ## Diagnóstico
 

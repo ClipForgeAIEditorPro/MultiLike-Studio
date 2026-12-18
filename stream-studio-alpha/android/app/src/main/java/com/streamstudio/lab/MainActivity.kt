@@ -1,6 +1,7 @@
 package com.streamstudio.lab
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.graphics.Color
 import android.view.ViewGroup
@@ -32,7 +33,12 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(30),dp(18),dp(18)); setBackgroundColor(Color.rgb(22,23,28)) }
         root.addView(text("Studio / Laboratorio 01",24f))
-        root.addView(text("Recepción local · No transmite a internet",14f))
+        root.addView(text("Recepción de PC por USB · Laboratorio",14f))
+        root.addView(Button(this).apply {
+            text = "Abrir estudio RTMP"
+            contentDescription = "Abrir el estudio de emisión RTMP desde la cámara del teléfono"
+            setOnClickListener { startActivity(Intent(this@MainActivity, RtmpStudioActivity::class.java)) }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
         address=EditText(this).apply { setSingleLine(true); setText("rtsp://127.0.0.1:8554/pc"); hint="Dirección local RTSP"; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; contentDescription="Dirección RTSP del capturador" }
         root.addView(address)
         val buttons=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
