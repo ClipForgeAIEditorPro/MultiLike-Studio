@@ -19,6 +19,7 @@ import android.os.Looper
 import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
+import com.pedro.encoder.input.sources.audio.MixAudioSource
 import com.pedro.encoder.input.sources.video.Camera2Source
 import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.rtmp.RtmpStream
@@ -35,7 +36,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         fun onStatus(message: String, state: UiState)
         fun onBitrate(kbps: Long)
         fun onStreamStateChanged(ready: Boolean, streaming: Boolean)
-        fun onCaptureSourceChanged(screenCapture: Boolean)
+        fun onCaptureSourceChanged(screenCapture: Boolean, mixedAudio: Boolean)
     }
 
     inner class LocalBinder : Binder() {
@@ -48,9 +49,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var stream: RtmpStream? = null
     private var cameraSource: Camera2Source? = null
     private var screenSource: ScreenSource? = null
+    private var mixAudioSource: MixAudioSource? = null
     private var activeProjection: MediaProjection? = null
     private var projectionStoppedHandled = false
     private var usingScreenCapture = false
+    private var usingMixedAudio = false
     private var studioVisible = false
     private var prepared = false
     private var foreground = false
@@ -113,7 +116,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                     target.onStatus(lastStatus, lastUiState)
                     target.onBitrate(lastBitrateKbps)
                     target.onStreamStateChanged(prepared, stream?.isStreaming == true)
-                    target.onCaptureSourceChanged(usingScreenCapture)
+                    target.onCaptureSourceChanged(usingScreenCapture, usingMixedAudio)
                 }
             }
         }
@@ -158,6 +161,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         val current = stream ?: return
         if (!usingScreenCapture) return
         try {
+            if (usingMixedAudio) {
+                current.changeAudioSource(MicrophoneSource())
+                mixAudioSource = null
+                usingMixedAudio = false
+            }
             val source = Camera2Source(applicationContext)
             current.changeVideoSource(source)
             cameraSource = source
@@ -178,7 +186,9 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         val projection = activeProjection
         activeProjection = null
         screenSource = null
+        mixAudioSource = null
         usingScreenCapture = false
+        usingMixedAudio = false
         if (stopProjection) {
             try {
                 projection?.stop()
@@ -213,19 +223,41 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                     mainHandler.post { handleProjectionStopped() }
                 }
             }
+            val audioProjectionCallback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post { handleProjectionStopped() }
+                }
+            }
             val source = ScreenSource(applicationContext, acquiredProjection, sourceCallback)
             val current = stream ?: run {
                 if (!initializeStream()) throw IllegalStateException("No se pudo preparar el motor de emisión.")
                 stream ?: throw IllegalStateException("El motor de emisión no está disponible.")
             }
             current.changeVideoSource(source)
-            activeProjection = projection
+            activeProjection = acquiredProjection
             screenSource = source
             usingScreenCapture = true
             projectionStoppedHandled = false
+
+            var audioMessage = "Audio desde micrófono"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    val mixedSource = MixAudioSource(acquiredProjection, audioProjectionCallback)
+                    current.changeAudioSource(mixedSource)
+                    mixAudioSource = mixedSource
+                    usingMixedAudio = true
+                    audioMessage = "Audio de juego compatible + micrófono"
+                } catch (_: Exception) {
+                    // Keep screen video available and retain the existing mic input when
+                    // Android or the source app blocks playback capture.
+                    mixAudioSource = null
+                    usingMixedAudio = false
+                }
+            }
+
             // The camera is no longer the active video source after the hand-off.
             promoteToForeground(screenCapture = true, cameraAlsoActive = false)
-            publishStatus("Captura de pantalla activa. Puedes compartir un juego o una app.", UiState.READY)
+            publishStatus("Captura de pantalla activa. $audioMessage.", UiState.READY)
             publishCaptureSourceChanged()
             publishStreamState()
         } catch (_: SecurityException) {
@@ -249,10 +281,13 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             // switch to camera while the RTMP destination is still receiving frames.
             if (current?.isStreaming == true) current.stopStream()
             if (current != null && previewWasAttached) {
+                if (usingMixedAudio) current.changeAudioSource(MicrophoneSource())
                 val source = Camera2Source(applicationContext)
                 current.changeVideoSource(source)
                 cameraSource = source
                 screenSource = null
+                mixAudioSource = null
+                usingMixedAudio = false
                 activeProjection = null // Android already stopped this projection.
                 usingScreenCapture = false
                 prepared = true
@@ -293,7 +328,8 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     private fun publishCaptureSourceChanged() {
         val active = usingScreenCapture
-        mainHandler.post { listener?.onCaptureSourceChanged(active) }
+        val mixedAudio = usingMixedAudio
+        mainHandler.post { listener?.onCaptureSourceChanged(active, mixedAudio) }
     }
 
     private fun Intent.projectionResultData(): Intent? {
@@ -312,6 +348,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             if (current?.isStreaming == true) current.stopStream()
             if (usingScreenCapture) {
                 if (current != null && previewWasAttached) {
+                    if (usingMixedAudio) current.changeAudioSource(MicrophoneSource())
                     val source = Camera2Source(applicationContext)
                     current.changeVideoSource(source)
                     cameraSource = source
@@ -363,7 +400,13 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                 publishStatus("El codificador no admite el perfil de video inicial.", UiState.ERROR)
                 return false
             }
-            if (!candidate.prepareAudio(AUDIO_SAMPLE_RATE, true, AUDIO_BITRATE)) {
+            if (!candidate.prepareAudio(
+                    AUDIO_SAMPLE_RATE,
+                    true,
+                    AUDIO_BITRATE,
+                    echoCanceler = true,
+                    noiseSuppressor = true
+                )) {
                 candidate.release()
                 publishStatus("No se pudo preparar el codificador de audio.", UiState.ERROR)
                 return false
@@ -506,6 +549,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         try {
             if (current?.isStreaming == true) current.stopStream()
             if (usingScreenCapture && current != null && previewWasAttached) {
+                if (usingMixedAudio) current.changeAudioSource(MicrophoneSource())
                 val source = Camera2Source(applicationContext)
                 current.changeVideoSource(source)
                 cameraSource = source
@@ -549,14 +593,18 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun notificationMessage(message: String, state: UiState): String =
         when (state) {
             UiState.LIVE -> if (usingScreenCapture) {
-                "En directo · Pantalla y micrófono activos"
+                if (usingMixedAudio) "En directo · Pantalla, juego y micrófono"
+                else "En directo · Pantalla y micrófono"
             } else {
                 "En directo · Cámara y micrófono activos"
             }
             UiState.CONNECTING -> "Conectando al servidor…"
             UiState.ERROR -> "Problema de emisión · Abre la app para revisar"
             UiState.WARNING -> message
-            UiState.READY -> if (usingScreenCapture) "Compartiendo pantalla" else "Cámara preparada"
+            UiState.READY -> if (usingScreenCapture) {
+                if (usingMixedAudio) "Compartiendo pantalla · juego + micrófono"
+                else "Compartiendo pantalla · micrófono"
+            } else "Cámara preparada"
             UiState.STOPPED -> "Emisión detenida"
         }
 
@@ -616,6 +664,8 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         stream = null
         cameraSource = null
         screenSource = null
+        mixAudioSource = null
+        usingMixedAudio = false
         try {
             activeProjection?.stop()
         } catch (_: Exception) {
