@@ -3,10 +3,12 @@ logLevel: info
 rtsp: yes
 rtspAddress: 127.0.0.1:8554
 rtspTransports: [tcp]
-rtmp: no
+rtmp: yes
+rtmpAddress: 127.0.0.1:1935
 hls: no
 webrtc: no
 srt: no
 paths:
   pc:
     source: publisher
+  all_others:

@@ -21,6 +21,8 @@ Primer bloque real de un estudio distribuido Windows → Android. El laboratorio
 3. Pulsa **Iniciar emisión**. Usa primero una transmisión privada/no listada o un servidor de pruebas. La conexión activa indica que el servidor RTMP aceptó la sesión; confirma además la recepción en el panel del proveedor.
 4. La primera iteración transmite la cámara trasera/frontal y el micrófono a un solo destino. Mantén la pantalla del estudio abierta: todavía no hay servicio de primer plano para continuar transmitiendo al pasar a segundo plano. Al salir de la pantalla, la emisión se detiene y se liberan cámara y micrófono.
 
+**Prueba local sin publicar:** conecta el teléfono por USB con depuración autorizada y ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. Este arranca MediaMTX sin lanzar captura de escritorio y crea los túneles ADB necesarios. En el estudio Android usa servidor `rtmp://127.0.0.1:1935/live` y clave `test`. El flujo queda en el path `live/test`; puedes abrir `rtsp://127.0.0.1:8554/live/test` en VLC en la PC para comprobar la recepción. Ambos listeners de MediaMTX quedan enlazados solo a `127.0.0.1`, no a la red local ni a Internet. Cierra la ventana del servidor con Ctrl+C para detenerlo y quitar los túneles.
+
 Esta salida es una base de transporte, no el producto final. La captura de pantalla/juegos, audio interno, protección persistente de claves con Android Keystore, escenas, lienzos horizontal/vertical y destinos simultáneos quedan para iteraciones posteriores.
 
 ## Diagnóstico

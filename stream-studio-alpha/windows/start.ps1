@@ -16,7 +16,9 @@ $logs=Join-Path $root 'logs'; New-Item -ItemType Directory -Force $logs | Out-Nu
 & $adb get-state
 if($LASTEXITCODE -ne 0){throw 'Conecta un solo telefono, activa depuracion USB y acepta la autorizacion.'}
 & $adb reverse tcp:8554 tcp:8554
-if($LASTEXITCODE -ne 0){throw 'No se pudo crear el tunel USB.'}
+if($LASTEXITCODE -ne 0){throw 'No se pudo crear el tunel USB para RTSP.'}
+& $adb reverse tcp:1935 tcp:1935
+if($LASTEXITCODE -ne 0){& $adb reverse --remove tcp:8554 | Out-Null; throw 'No se pudo crear el tunel USB para RTMP.'}
 $server=$null
 try {
   $cfg=Join-Path $root 'mediamtx.yml'
@@ -127,4 +129,5 @@ try {
 } finally {
   if($server -and -not $server.HasExited){Stop-Process -Id $server.Id -ErrorAction SilentlyContinue}
   & $adb reverse --remove tcp:8554 | Out-Null
+  & $adb reverse --remove tcp:1935 | Out-Null
 }
