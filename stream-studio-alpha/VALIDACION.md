@@ -16,3 +16,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 ## Audio de sistema (rama studio/core-engine)
 - Integración añadida: FFmpeg recibe PCM s16le estéreo a 48 kHz desde el helper WASAPI por stdin; opción para mezclarlo con un micrófono DirectShow y codificar una sola pista AAC.
 - CI valida sintaxis PowerShell y compila el helper nativo. Pendiente: prueba de captura WASAPI en Windows con endpoint real, comprobación de sincronía A/V, recepción en Motorola y medición prolongada. No declarar audio real validado hasta completar esas pruebas.
+
+
+## 0.4 — servicio de emisión Android
+- Añadido `RtmpCameraStreamService`: el servicio posee RootEncoder, la cámara y el micrófono; la Activity se enlaza al servicio y puede salir sin liberar una transmisión activa.
+- Declarados los permisos `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CAMERA` y `FOREGROUND_SERVICE_MICROPHONE`, junto con el tipo de servicio `camera|microphone`.
+- La notificación persistente ofrece una acción explícita **Detener**. La clave RTMP no se incluye en el texto de notificación ni en diagnósticos.
+- Versión Android configurada en `0.4.0-lab` (`versionCode 4`).
+- CI del commit de esta iteración pendiente de resultado al redactar esta validación. La compilación por sí sola no verifica el comportamiento del servicio.
+- Pendiente de prueba física: empezar RTMP, enviar la app al fondo/bloquear pantalla, reabrir el estudio, confirmar continuidad de recepción y detener desde la notificación. Probar también rechazo de permisos y desconexión de red. No declarar validado segundo plano ni estabilidad hasta realizarlo en el Motorola.
