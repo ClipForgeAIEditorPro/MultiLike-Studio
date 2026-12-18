@@ -9,6 +9,9 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.content.pm.ServiceInfo
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
@@ -18,6 +21,7 @@ import android.view.SurfaceView
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.audio.MicrophoneSource
 import com.pedro.encoder.input.sources.video.Camera2Source
+import com.pedro.encoder.input.sources.video.ScreenSource
 import com.pedro.library.rtmp.RtmpStream
 
 /**
@@ -32,6 +36,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         fun onStatus(message: String, state: UiState)
         fun onBitrate(kbps: Long)
         fun onStreamStateChanged(ready: Boolean, streaming: Boolean)
+        fun onCaptureSourceChanged(screenCapture: Boolean)
     }
 
     inner class LocalBinder : Binder() {
@@ -43,6 +48,10 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var listener: Listener? = null
     private var stream: RtmpStream? = null
     private var cameraSource: Camera2Source? = null
+    private var screenSource: ScreenSource? = null
+    private var activeProjection: MediaProjection? = null
+    private var projectionStoppedHandled = false
+    private var usingScreenCapture = false
     private var prepared = false
     private var foreground = false
     private var lastStatus = "Preparando cámara…"
@@ -61,6 +70,15 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             ACTION_STOP -> {
                 stopAndRelease()
                 return START_NOT_STICKY
+            }
+            ACTION_ENABLE_SCREEN_CAPTURE -> {
+                val resultCode = intent.getIntExtra(EXTRA_PROJECTION_RESULT_CODE, 0)
+                val resultData = intent.projectionResultData()
+                if (resultData == null || resultCode != android.app.Activity.RESULT_OK) {
+                    publishStatus("No se recibió el permiso de captura de pantalla.", UiState.ERROR)
+                    return START_NOT_STICKY
+                }
+                startScreenCapture(resultCode, resultData)
             }
             ACTION_START -> {
                 val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)?.trim().orEmpty()
@@ -95,6 +113,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
                     target.onStatus(lastStatus, lastUiState)
                     target.onBitrate(lastBitrateKbps)
                     target.onStreamStateChanged(prepared, stream?.isStreaming == true)
+                    target.onCaptureSourceChanged(usingScreenCapture)
                 }
             }
         }
@@ -120,10 +139,140 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     }
 
     fun switchCamera() {
+        if (usingScreenCapture) {
+            switchToCamera()
+            return
+        }
         try {
             cameraSource?.switchCamera()
         } catch (_: Exception) {
             publishStatus("No se pudo cambiar de cámara.", UiState.ERROR)
+        }
+    }
+
+    fun switchToCamera() {
+        val current = stream ?: return
+        if (!usingScreenCapture) return
+        try {
+            val source = Camera2Source(applicationContext)
+            current.changeVideoSource(source)
+            cameraSource = source
+            screenSource = null
+            usingScreenCapture = false
+            projectionStoppedHandled = true
+            val projection = activeProjection
+            activeProjection = null
+            projection?.stop()
+            promoteToForeground(screenCapture = false)
+            publishStatus("Volviste a la cámara del teléfono.", UiState.READY)
+            publishCaptureSourceChanged()
+            publishStreamState()
+        } catch (_: SecurityException) {
+            publishStatus("Android bloqueó el acceso a la cámara.", UiState.ERROR)
+        } catch (_: Exception) {
+            publishStatus("No se pudo volver a la cámara. Detén y reinicia la emisión.", UiState.ERROR)
+        }
+    }
+
+    private fun startScreenCapture(resultCode: Int, resultData: Intent) {
+        if (Build.VERSION.SDK_INT < 21) {
+            publishStatus("La captura de pantalla requiere Android 5 o superior.", UiState.ERROR)
+            return
+        }
+        if (usingScreenCapture || activeProjection != null) {
+            publishStatus("La captura de pantalla ya está activa.", UiState.WARNING)
+            return
+        }
+        val wasForeground = foreground
+        if (!promoteToForeground(screenCapture = true, cameraAlsoActive = true)) {
+            publishStatus("Android no permitió iniciar el servicio de captura.", UiState.ERROR)
+            return
+        }
+        var projection: MediaProjection? = null
+        try {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            projection = manager.getMediaProjection(resultCode, resultData)
+            val sourceCallback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post { handleProjectionStopped() }
+                }
+            }
+            val source = ScreenSource(applicationContext, projection, sourceCallback)
+            val current = stream ?: run {
+                if (!initializeStream()) throw IllegalStateException("No se pudo preparar el motor de emisión.")
+                stream ?: throw IllegalStateException("El motor de emisión no está disponible.")
+            }
+            current.changeVideoSource(source)
+            activeProjection = projection
+            screenSource = source
+            usingScreenCapture = true
+            projectionStoppedHandled = false
+            // The camera is no longer the active video source after the hand-off.
+            promoteToForeground(screenCapture = true, cameraAlsoActive = false)
+            publishStatus("Captura de pantalla activa. Puedes compartir un juego o una app.", UiState.READY)
+            publishCaptureSourceChanged()
+            publishStreamState()
+        } catch (_: SecurityException) {
+            projection?.stop()
+            if (wasForeground) promoteToForeground(screenCapture = false) else stopForegroundSession()
+            publishStatus("Android rechazó el permiso o la sesión de captura.", UiState.ERROR)
+        } catch (_: Exception) {
+            projection?.stop()
+            if (wasForeground) promoteToForeground(screenCapture = false) else stopForegroundSession()
+            publishStatus("No se pudo iniciar la captura de pantalla. Vuelve a intentarlo.", UiState.ERROR)
+        }
+    }
+
+    private fun handleProjectionStopped() {
+        if (projectionStoppedHandled || !usingScreenCapture) return
+        projectionStoppedHandled = true
+        val current = stream
+        try {
+            val source = Camera2Source(applicationContext)
+            current?.changeVideoSource(source)
+            cameraSource = source
+            screenSource = null
+            usingScreenCapture = false
+            activeProjection = null
+            if (current != null) {
+                promoteToForeground(screenCapture = false)
+                publishStatus("La captura terminó. Volviste a la cámara.", UiState.WARNING)
+            } else {
+                stopForegroundSession()
+                publishStatus("La captura de pantalla terminó.", UiState.STOPPED)
+            }
+        } catch (_: Exception) {
+            try {
+                current?.stopStream()
+                current?.release()
+            } catch (_: Exception) {
+                // Keep the service shutdown best-effort after projection revocation.
+            }
+            stream = null
+            cameraSource = null
+            screenSource = null
+            activeProjection = null
+            usingScreenCapture = false
+            prepared = false
+            stopForegroundSession()
+            publishStatus("La captura terminó y el motor tuvo que detenerse.", UiState.ERROR)
+        } finally {
+            publishCaptureSourceChanged()
+            publishStreamState()
+        }
+    }
+
+    private fun publishCaptureSourceChanged() {
+        val active = usingScreenCapture
+        mainHandler.post { listener?.onCaptureSourceChanged(active) }
+    }
+
+    private fun Intent.projectionResultData(): Intent? {
+        return if (Build.VERSION.SDK_INT >= 33) {
+            getParcelableExtra(EXTRA_PROJECTION_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            getParcelableExtra(EXTRA_PROJECTION_RESULT_DATA)
         }
     }
 
@@ -216,13 +365,25 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         }
     }
 
-    private fun promoteToForeground(): Boolean {
+    private fun promoteToForeground(
+        screenCapture: Boolean = false,
+        cameraAlsoActive: Boolean = false
+    ): Boolean {
         return try {
-            val notification = buildNotification("Preparando emisión…")
+            val notification = buildNotification(
+                if (screenCapture) "Preparando captura de pantalla…" else "Preparando emisión…"
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (screenCapture) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                if (!screenCapture || cameraAlsoActive) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
                 startForeground(NOTIFICATION_ID, notification, types)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && screenCapture) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -332,7 +493,11 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
     private fun notificationMessage(message: String, state: UiState): String =
         when (state) {
-            UiState.LIVE -> "En directo · Cámara y micrófono activos"
+            UiState.LIVE -> if (usingScreenCapture) {
+                "En directo · Pantalla y micrófono activos"
+            } else {
+                "En directo · Cámara y micrófono activos"
+            }
             UiState.CONNECTING -> "Conectando al servidor…"
             UiState.ERROR -> "Problema de emisión · Abre la app para revisar"
             UiState.WARNING -> message
@@ -395,6 +560,14 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         }
         stream = null
         cameraSource = null
+        screenSource = null
+        try {
+            activeProjection?.stop()
+        } catch (_: Exception) {
+            // Projection may already have been stopped by Android.
+        }
+        activeProjection = null
+        usingScreenCapture = false
         prepared = false
         listener = null
         super.onDestroy()
@@ -403,7 +576,10 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     companion object {
         const val ACTION_START = "com.streamstudio.lab.action.START_RTMP"
         const val ACTION_STOP = "com.streamstudio.lab.action.STOP_RTMP"
+        const val ACTION_ENABLE_SCREEN_CAPTURE = "com.streamstudio.lab.action.ENABLE_SCREEN_CAPTURE"
         const val EXTRA_ENDPOINT = "com.streamstudio.lab.extra.RTMP_ENDPOINT"
+        const val EXTRA_PROJECTION_RESULT_CODE = "com.streamstudio.lab.extra.PROJECTION_RESULT_CODE"
+        const val EXTRA_PROJECTION_RESULT_DATA = "com.streamstudio.lab.extra.PROJECTION_RESULT_DATA"
 
         private const val CHANNEL_ID = "multilike_stream"
         private const val NOTIFICATION_ID = 7301
