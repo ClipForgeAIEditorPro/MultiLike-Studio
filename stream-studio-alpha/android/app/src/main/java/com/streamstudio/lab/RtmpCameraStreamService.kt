@@ -56,6 +56,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private var screenSource: ScreenSource? = null
     private var mixAudioSource: MixAudioSource? = null
     private var activeProjection: MediaProjection? = null
+    private var serviceProjectionCallback: MediaProjection.Callback? = null
     private var projectionStoppedHandled = false
     private var usingScreenCapture = false
     private var usingMixedAudio = false
@@ -189,7 +190,16 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun clearProjectionState(stopProjection: Boolean) {
         projectionStoppedHandled = true
         val projection = activeProjection
+        val callback = serviceProjectionCallback
         activeProjection = null
+        serviceProjectionCallback = null
+        if (projection != null && callback != null) {
+            try {
+                projection.unregisterCallback(callback)
+            } catch (_: Exception) {
+                // The projection may already be stopped by Android.
+            }
+        }
         screenSource = null
         mixAudioSource = null
         usingScreenCapture = false
@@ -223,6 +233,13 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             val manager = getSystemService(MediaProjectionManager::class.java)
             val acquiredProjection = manager.getMediaProjection(resultCode, resultData)
             projection = acquiredProjection
+            val serviceCallback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    mainHandler.post { handleProjectionStopped() }
+                }
+            }
+            acquiredProjection.registerCallback(serviceCallback, mainHandler)
+            serviceProjectionCallback = serviceCallback
             val sourceCallback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     mainHandler.post { handleProjectionStopped() }
@@ -279,6 +296,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
     private fun handleProjectionStopped() {
         if (projectionStoppedHandled || !usingScreenCapture) return
         projectionStoppedHandled = true
+        serviceProjectionCallback = null // This callback is currently being dispatched by Android.
         reconnectAllowed = false
         terminalConnectionFailure = false
         reconnectAttempts = 0
@@ -787,8 +805,18 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         screenSource = null
         mixAudioSource = null
         usingMixedAudio = false
+        val projection = activeProjection
+        val callback = serviceProjectionCallback
+        serviceProjectionCallback = null
+        if (projection != null && callback != null) {
+            try {
+                projection.unregisterCallback(callback)
+            } catch (_: Exception) {
+                // The projection may already be stopped by Android.
+            }
+        }
         try {
-            activeProjection?.stop()
+            projection?.stop()
         } catch (_: Exception) {
             // Projection may already have been stopped by Android.
         }
