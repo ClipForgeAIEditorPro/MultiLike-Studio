@@ -452,7 +452,12 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
             lastBitrateKbps = 0L
             publishBitrate()
             publishStreamState()
-            sto    private fun initializeStream(): Boolean {
+            stopForegroundSession()
+            stopSelf()
+        }
+    }
+
+    private fun initializeStream(): Boolean {
         if (prepared && stream != null) return true
         if (
             checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED ||
@@ -547,10 +552,6 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
         return true
     }
 
-ando.", UiState.ERROR)
-        }
-        return false
-    }
 
     private fun startStreamInternal(endpoint: String) {
         val current = stream ?: return
