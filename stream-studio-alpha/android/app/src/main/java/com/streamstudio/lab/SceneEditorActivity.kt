@@ -988,6 +988,7 @@ class SceneEditorActivity : Activity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(Color.BLACK)
             setBackgroundColor(Color.BLACK)
+            alpha = layout.opacity
             visibility = if (layout.visible) View.VISIBLE else View.INVISIBLE
         }
         frame.addView(playerView, FrameLayout.LayoutParams(

@@ -81,6 +81,17 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
+    fun nonFiniteOpacityFallsBackToFullyOpaque() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(
+                x = 0f, y = 0f, width = 0.3f, z = 0,
+                opacity = Float.NaN
+            )
+        )
+        assertEquals(1f, value.opacity, 0f)
+    }
+
+    @Test
     fun tinyLayerIsClampedToMinimumWidth() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.01f, z = 3)
