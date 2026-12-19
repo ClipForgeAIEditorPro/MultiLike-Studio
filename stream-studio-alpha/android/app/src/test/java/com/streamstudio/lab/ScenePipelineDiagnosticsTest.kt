@@ -161,8 +161,17 @@ class ScenePipelineDiagnosticsTest {
                     "Horizontal", 1280, 720, 30, 2_500, null, 1,
                     listOf(
                         SceneInputPerformanceSample(
-                            "Juego", "decoder", 1280, 720, 0, null, null,
-                            null, 0, null
+                            displayName = "Juego",
+                            decoderName = "decoder",
+                            width = 1280,
+                            height = 720,
+                            droppedFrames = 0L,
+                            droppedFramesLastWindow = 0L,
+                            decoderInitMs = null,
+                            firstFrameMs = null,
+                            averageProcessingOffsetMs = null,
+                            codecErrors = 0,
+                            lastPlayerError = null
                         )
                     )
                 )
