@@ -189,7 +189,7 @@ class SceneEditorActivity : Activity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             ))
         } else {
-            status.text = "Recibiendo " + selectedVideos.size + " señal(es) de vídeo por USB."
+            status.text = "Solicitando " + selectedVideos.size + " señal(es) de vídeo por USB."
             canvas.post {
                 updateCanvasAspect()
                 selectedVideos.forEachIndexed { index, stream ->
