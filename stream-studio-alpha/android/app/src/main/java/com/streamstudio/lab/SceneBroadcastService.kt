@@ -1,0 +1,454 @@
+package com.streamstudio.lab
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import com.pedro.common.ConnectChecker
+import com.pedro.encoder.input.gl.render.filters.\`object\`.SurfaceFilterRender
+import com.pedro.encoder.input.sources.video.NoVideoSource
+import com.pedro.library.rtmp.RtmpStream
+import com.pedro.library.util.streamclient.RtmpStreamClient
+import org.json.JSONObject
+import java.net.URI
+
+@UnstableApi
+class SceneBroadcastService : Service(), ConnectChecker {
+
+    private data class VideoInput(
+        val sourceId: String,
+        val displayName: String,
+        val streamUrl: String,
+        val layout: SceneLayerLayout
+    )
+
+    private data class AudioInput(
+        val sourceId: String,
+        val kind: String,
+        val displayName: String,
+        val streamUrl: String
+    )
+
+    private data class SceneRequest(
+        val videos: List<VideoInput>,
+        val audios: List<AudioInput>,
+        val microphoneVolume: Float,
+        val systemVolume: Float
+    )
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var stream: RtmpStream? = null
+    private var streamClient: RtmpStreamClient? = null
+    private var audioSource: PcmMixAudioSource? = null
+    private val videoPlayers = mutableListOf<ExoPlayer>()
+    private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
+    private val surfaceFilters = mutableListOf<SurfaceFilterRender>()
+    private var foreground = false
+    private var reconnectAllowed = false
+    private var reconnectAttempts = 0
+    private var terminalFailure = false
+
+    override fun onCreate() {
+        super.onCreate()
+        createNotificationChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopScene()
+            }
+            ACTION_SET_VOLUME -> {
+                val kind = intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty()
+                val volume = intent.getFloatExtra(EXTRA_VOLUME, 1f)
+                runCatching { audioSource?.setSourceVolume(kind, volume) }
+            }
+            ACTION_START -> {
+                val endpoint = intent.getStringExtra(EXTRA_ENDPOINT).orEmpty()
+                val config = intent.getStringExtra(EXTRA_SCENE_CONFIG).orEmpty()
+                if (!promoteToForeground()) {
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                try {
+                    startScene(endpoint, config)
+                } catch (_: Exception) {
+                    publishStatus("No se pudo preparar la escena. Revisa fuentes y destino.")
+                    stopSceneAfterFailure()
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun promoteToForeground(): Boolean {
+        return try {
+            val notification = buildNotification("Preparando el codificador de escena…")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            foreground = true
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun startScene(endpoint: String, configJson: String) {
+        require(endpoint.startsWith("rtmp://") || endpoint.startsWith("rtmps://"))
+        require(endpoint.none { it.isWhitespace() } && runCatching { URI(endpoint) }.getOrNull()?.host != null)
+        stopPipelineOnly()
+
+        val request = parseSceneRequest(configJson)
+        reconnectAllowed = true
+        reconnectAttempts = 0
+        terminalFailure = false
+
+        var selectedProfile: RtmpVideoProfile? = null
+        for (profile in RtmpVideoProfilePolicy.candidates()) {
+            val source = PcmMixAudioSource()
+            val candidate = RtmpStream(applicationContext, this, NoVideoSource(), source)
+            val videoReady = runCatching {
+                candidate.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
+            }.getOrDefault(false)
+            val audioReady = videoReady && runCatching {
+                candidate.prepareAudio(48_000, true, 128_000, false, false)
+            }.getOrDefault(false)
+
+            if (videoReady && audioReady) {
+                stream = candidate
+                audioSource = source
+                selectedProfile = profile
+                break
+            }
+            runCatching { candidate.release() }
+        }
+
+        val profile = selectedProfile ?: throw IllegalStateException("No compatible video/audio encoder profile.")
+        val current = stream ?: throw IllegalStateException("Scene encoder is missing.")
+        configureRtmpClient(current)
+        current.getGlInterface().setForceRender(true, profile.fps)
+
+        audioSource?.setSourceVolume("microphone", request.microphoneVolume)
+        audioSource?.setSourceVolume("system_audio", request.systemVolume)
+
+        request.videos.sortedBy { it.layout.z }.forEach { input ->
+            addVideoInput(current, input, profile.width, profile.height)
+        }
+
+        request.audios.forEach { input ->
+            audioReceivers += LaptopRtspAudioReceiver(
+                applicationContext,
+                input.kind,
+                input.streamUrl,
+                audioSource ?: throw IllegalStateException("Audio mixer is unavailable.")
+            ) { error ->
+                mainHandler.post {
+                    publishStatus("Audio de laptop no disponible: " + error.take(90))
+                }
+            }
+        }
+
+        publishStatus("Enviando escena al servidor RTMP…")
+        current.startStream(endpoint)
+    }
+
+    private fun parseSceneRequest(json: String): SceneRequest {
+        val root = JSONObject(json)
+        val videoArray = root.optJSONArray("videos")
+            ?: throw IllegalArgumentException("Video sources are missing.")
+        val audioArray = root.optJSONArray("audios")
+            ?: throw IllegalArgumentException("Audio sources are missing.")
+        require(videoArray.length() in 1..2)
+        require(audioArray.length() in 1..2)
+
+        val videos = ArrayList<VideoInput>(videoArray.length())
+        val audios = ArrayList<AudioInput>(audioArray.length())
+        val seenIds = HashSet<String>()
+
+        for (index in 0 until videoArray.length()) {
+            val item = videoArray.getJSONObject(index)
+            val sourceId = item.getString("sourceId")
+            val streamUrl = item.getString("streamUrl")
+            require(sourceId.matches(Regex("src-[0-9a-f]{20}")) && seenIds.add(sourceId))
+            require(streamUrl == "rtsp://127.0.0.1:8554/" + sourceId)
+            val layout = SceneLayoutPolicy.clamp(
+                SceneLayerLayout(
+                    x = item.optDouble("x", 0.0).toFloat(),
+                    y = item.optDouble("y", 0.0).toFloat(),
+                    width = item.optDouble("width", 1.0).toFloat(),
+                    z = item.optInt("z", index)
+                )
+            )
+            videos += VideoInput(
+                sourceId,
+                item.optString("displayName", "Vídeo"),
+                streamUrl,
+                layout
+            )
+        }
+
+        for (index in 0 until audioArray.length()) {
+            val item = audioArray.getJSONObject(index)
+            val sourceId = item.getString("sourceId")
+            val kind = item.getString("kind")
+            val streamUrl = item.getString("streamUrl")
+            require(sourceId.matches(Regex("src-[0-9a-f]{20}")) && seenIds.add(sourceId))
+            require(kind == "microphone" || kind == "system_audio")
+            require(streamUrl == "rtsp://127.0.0.1:8554/" + sourceId)
+            audios += AudioInput(
+                sourceId,
+                kind,
+                item.optString("displayName", kind),
+                streamUrl
+            )
+        }
+
+        return SceneRequest(
+            videos,
+            audios,
+            root.optDouble("microphoneVolume", 1.0).toFloat().coerceIn(0f, 1f),
+            root.optDouble("systemVolume", 1.0).toFloat().coerceIn(0f, 1f)
+        )
+    }
+
+    private fun addVideoInput(
+        current: RtmpStream,
+        input: VideoInput,
+        outputWidth: Int,
+        outputHeight: Int
+    ) {
+        lateinit var filter: SurfaceFilterRender
+        filter = SurfaceFilterRender { surfaceTexture ->
+            mainHandler.post {
+                if (terminalFailure || stream !== current) return@post
+                runCatching {
+                    surfaceTexture.setDefaultBufferSize(outputWidth, outputHeight)
+                    val surface = filter.surface ?: return@runCatching
+                    val player = ExoPlayer.Builder(applicationContext)
+                        .setLoadControl(
+                            DefaultLoadControl.Builder()
+                                .setBufferDurationsMs(300, 1_000, 100, 250)
+                                .build()
+                        )
+                        .build()
+                    player.volume = 0f
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                        .build()
+                    player.setVideoSurface(surface)
+                    player.setMediaItem(MediaItem.fromUri(input.streamUrl))
+                    player.addListener(object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            publishStatus("Se perdió la señal de " + input.displayName.take(60))
+                        }
+                    })
+                    videoPlayers += player
+                    player.prepare()
+                    player.playWhenReady = true
+                }.onFailure {
+                    publishStatus("No se pudo abrir la señal de " + input.displayName.take(60))
+                }
+            }
+        }
+        val widthPercent = input.layout.width * 100f
+        filter.setScale(widthPercent, widthPercent)
+        filter.setPosition(input.layout.x * 100f, input.layout.y * 100f)
+        surfaceFilters += filter
+        current.getGlInterface().addFilter(filter)
+    }
+
+    private fun configureRtmpClient(current: RtmpStream) {
+        streamClient = current.getStreamClient() as? RtmpStreamClient
+            ?: throw IllegalStateException("RTMP client unavailable.")
+        streamClient?.apply {
+            setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
+            shouldFailOnRead(true)
+            shouldSendPings(true)
+            setSocketTimeout(5_000)
+        }
+    }
+
+    private fun stopPipelineOnly() {
+        reconnectAllowed = false
+        reconnectAttempts = 0
+        videoPlayers.forEach { player ->
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        videoPlayers.clear()
+        audioReceivers.forEach { runCatching { it.close() } }
+        audioReceivers.clear()
+        surfaceFilters.clear()
+        runCatching { stream?.stopStream() }
+        runCatching { stream?.release() }
+        stream = null
+        streamClient = null
+        audioSource = null
+    }
+
+    private fun stopScene() {
+        stopPipelineOnly()
+        stopForegroundSession()
+        stopSelf()
+    }
+
+    private fun stopSceneAfterFailure() {
+        stopPipelineOnly()
+        stopForegroundSession()
+        stopSelf()
+    }
+
+    private fun publishStatus(message: String) {
+        if (foreground) {
+            getSystemService(NotificationManager::class.java)
+                .notify(NOTIFICATION_ID, buildNotification(message))
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Emisión de escena",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Estado de la escena de laptop emitida por MultiLike Studio."
+                setShowBadge(false)
+            }
+            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        val stopIntent = Intent(this, SceneBroadcastService::class.java).apply { action = ACTION_STOP }
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            STOP_REQUEST_CODE,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = Intent(this, SceneEditorActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val openPendingIntent = PendingIntent.getActivity(
+            this,
+            OPEN_REQUEST_CODE,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_multilike)
+            .setContentTitle("MultiLike Studio")
+            .setContentText(message.take(100))
+            .setContentIntent(openPendingIntent)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_media_pause, "Detener", stopPendingIntent)
+            .build()
+    }
+
+    private fun stopForegroundSession() {
+        if (!foreground) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        foreground = false
+    }
+
+    override fun onConnectionStarted(url: String) {
+        publishStatus("Conectando escena al servidor…")
+    }
+
+    override fun onConnectionSuccess() {
+        reconnectAttempts = 0
+        terminalFailure = false
+        streamClient?.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
+        publishStatus("EN DIRECTO · Escena de laptop activa")
+    }
+
+    override fun onConnectionFailed(reason: String) {
+        if (!reconnectAllowed) return
+        if (RtmpRetryPolicy.isRetryable(reason)) {
+            val delayMs = RtmpRetryPolicy.delayMs(reconnectAttempts)
+            val scheduled = runCatching { streamClient?.reTry(delayMs, reason) == true }.getOrDefault(false)
+            if (scheduled) {
+                reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(RtmpRetryPolicy.MAX_ATTEMPTS)
+                publishStatus(
+                    "Conexión interrumpida · reintento " + reconnectAttempts + "/" +
+                        RtmpRetryPolicy.MAX_ATTEMPTS + " en " + delayMs / 1000L + "s"
+                )
+                return
+            }
+        }
+        terminalFailure = true
+        reconnectAllowed = false
+        publishStatus("No se pudo conectar. Revisa la clave y el destino.")
+        mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
+    }
+
+    override fun onDisconnect() {
+        if (!terminalFailure && reconnectAllowed) {
+            publishStatus("Desconectado del servidor.")
+            mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
+        }
+    }
+
+    override fun onAuthError() {
+        terminalFailure = true
+        reconnectAllowed = false
+        publishStatus("El servidor rechazó la clave de transmisión.")
+        mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
+    }
+
+    override fun onAuthSuccess() {
+        publishStatus("Autenticación RTMP aceptada…")
+    }
+
+    override fun onNewBitrate(bitrate: Long) {
+        publishStatus("EN DIRECTO · " + (bitrate / 1000L).coerceAtLeast(0L) + " kbps")
+    }
+
+    override fun onDestroy() {
+        stopPipelineOnly()
+        stopForegroundSession()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_START = "com.streamstudio.lab.scene.START"
+        const val ACTION_STOP = "com.streamstudio.lab.scene.STOP"
+        const val ACTION_SET_VOLUME = "com.streamstudio.lab.scene.SET_VOLUME"
+        const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
+        const val EXTRA_SCENE_CONFIG = "scene.config.json"
+        const val EXTRA_SOURCE_KIND = "scene.audio.kind"
+        const val EXTRA_VOLUME = "scene.audio.volume"
+
+        private const val CHANNEL_ID = "multilike_scene"
+        private const val NOTIFICATION_ID = 7311
+        private const val STOP_REQUEST_CODE = 7312
+        private const val OPEN_REQUEST_CODE = 7313
+    }
+}
