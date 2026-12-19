@@ -5,7 +5,7 @@ on:
     paths: ['stream-studio-alpha/android/**', '.github/workflows/android.yml']
 
 concurrency:
-  group: android-tests-${{ github.ref }}
+  group: android-lab-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
