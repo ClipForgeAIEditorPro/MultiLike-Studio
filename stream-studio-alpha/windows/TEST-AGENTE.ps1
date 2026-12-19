@@ -15,7 +15,7 @@ try {
     $agentProcess = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 
     $health = $null
-    $deadline = (Get-Date).AddSeconds(10)
+    $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not $health) {
         if ($agentProcess.HasExited) { throw 'The local agent exited before becoming ready.' }
         try {

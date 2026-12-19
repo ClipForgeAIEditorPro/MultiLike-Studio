@@ -2,6 +2,14 @@
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'VideoEncoderCapability.psm1') -Force
+
+$missingFfmpeg = Join-Path $env:TEMP ("multilike-missing-ffmpeg-" + [Guid]::NewGuid().ToString('N') + ".exe")
+$missingEncoder = Get-MultiLikeVideoEncoderStatus -FfmpegPath $missingFfmpeg
+if ($missingEncoder.available -ne $false -or $missingEncoder.reason -ne 'ffmpeg_missing' -or
+    [string]::IsNullOrWhiteSpace([string]$missingEncoder.message)) {
+    throw 'Missing FFmpeg must produce a safe, explicit encoder diagnostic without crashing the agent.'
+}
 
 $id = 'src-0123456789abcdefabcd'
 $path = New-MultiLikeSourceStreamPath -SourceId $id
