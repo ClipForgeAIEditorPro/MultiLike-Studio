@@ -56,3 +56,18 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Añadidas pruebas reproducibles del parser para cámaras/micrófonos, duplicados, tipos de medio e IDs.
 - El catálogo solo descubre fuentes: todavía no inicia capturas, no expone un servidor de control ni envía medios al teléfono. La selección remota, los flujos separados y el compositor Android siguen pendientes.
 - CI del nuevo catálogo pendiente. No hay validación de hardware real ni de captura independiente en esta iteración.
+
+
+## 0.9.0-lab — catálogo de laptop en Android
+- Android incorpora una pantalla que consulta el agente Windows por el túnel ADB, valida el esquema 2 y agrupa ventanas/juegos, cámaras, micrófonos y audio del sistema.
+- Tests Android del parser cubren los cuatro tipos, IDs repetidos y versión de esquema no compatible.
+- Android CI 50438257657, commit 3ee7033, pasó tests unitarios, assembleDebug con R8 y publicación del APK.
+- Pendiente en esta iteración: pruebas físicas por USB y enumeración de dispositivos reales.
+
+## 0.10.0-lab — captura independiente desde el teléfono
+- Agente Windows loopback-only: GET /v1/health, GET /v1/sources, GET /v1/streams, POST /v1/source/start y POST /v1/source/stop. El acceso desde Android se limita al túnel USB ADB autorizado; no hay listener LAN ni apertura de router.
+- Captura por proceso independiente y RTSP path por fuente: GDI window capture + h264_qsv para ventanas, DirectShow + h264_qsv para webcam, DirectShow → AAC para micrófono y WASAPI helper PCM → AAC para audio del sistema.
+- Android muestra estado de cada fuente y controles individuales para iniciar/detener. Los comandos de captura y el estado se procesan en un worker de red fuera del hilo UI.
+- Windows Core CI 50438901464, commit e1fa636, pasó validación de sintaxis, pruebas de catálogo DirectShow, integración HTTP del agente, pruebas de construcción de comandos RTSP independientes y compilación del helper WASAPI x64.
+- No se ha validado captura real de ventana/cámara/micrófono, QSV, WASAPI, recepción RTSP en Motorola ni carga sostenida. El agente confirma que el proceso worker sigue vivo, no que el flujo esté decodificándose correctamente en Android.
+- La previsualización simultánea, el compositor de capas EGL/OpenGL ES, mezcla de audio en Android, salida RTMP de la escena y controles de volumen siguen pendientes. No confundir el RTMP autónomo desde Android con el flujo principal laptop → celular.
