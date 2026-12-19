@@ -19,7 +19,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.gl.render.filters.`object`.SurfaceFilterRender
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.library.util.streamclient.RtmpStreamClient
@@ -56,7 +55,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     private var audioSource: PcmMixAudioSource? = null
     private val videoPlayers = mutableListOf<ExoPlayer>()
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
-    private val surfaceFilters = mutableListOf<SurfaceFilterRender>()
+    private val surfaceFilters = mutableListOf<SceneSurfaceLayer>()
     private var foreground = false
     private var reconnectAllowed = false
     private var reconnectAttempts = 0
@@ -240,12 +239,12 @@ class SceneBroadcastService : Service(), ConnectChecker {
         outputWidth: Int,
         outputHeight: Int
     ) {
-        lateinit var filter: SurfaceFilterRender
-        filter = SurfaceFilterRender { surfaceTexture ->
+        lateinit var filter: SceneSurfaceLayer
+        filter = SceneSurfaceLayer { surfaceTexture ->
             mainHandler.post {
                 if (terminalFailure || stream !== current) return@post
                 runCatching {
-                    surfaceTexture.setDefaultBufferSize(outputWidth, outputHeight)
+                    filter.setDefaultBufferSize(outputWidth, outputHeight)
                     val surface = filter.surface ?: return@runCatching
                     val player = ExoPlayer.Builder(applicationContext)
                         .setLoadControl(
@@ -275,10 +274,11 @@ class SceneBroadcastService : Service(), ConnectChecker {
             }
         }
         val widthPercent = input.layout.width * 100f
-        filter.setScale(widthPercent, widthPercent)
+        val heightPercent = if (input.layout.width >= 0.999f) 100f else widthPercent * 9f / 16f
+        filter.setScale(widthPercent, heightPercent)
         filter.setPosition(input.layout.x * 100f, input.layout.y * 100f)
         surfaceFilters += filter
-        current.getGlInterface().addFilter(filter)
+        current.getGlInterface().addFilter(filter.render)
     }
 
     private fun configureRtmpClient(current: RtmpStream) {
