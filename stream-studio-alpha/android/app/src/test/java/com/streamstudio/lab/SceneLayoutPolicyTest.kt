@@ -31,14 +31,75 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
-    fun clampUsesSixteenByNineHeightForPictureInPicture() {
+    fun clampUsesCanvasNormalizedHeightForSixteenByNinePictureInPicture() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.6f, y = 0.95f, width = 0.4f, z = 1)
         )
 
         assertEquals(0.4f, value.width, 0.0001f)
-        assertEquals(0.775f, value.y, 0.0001f)
-        assertTrue(value.y + value.width * 9f / 16f <= 1.0001f)
+        assertEquals(0.6f, value.y, 0.0001f)
+        assertTrue(value.y + value.width <= 1.0001f)
+    }
+
+    @Test
+    fun portraitRotationSwapsDestinationAspectAndStaysInsideCanvas() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.4f, z = 1, rotationDegrees = 90)
+        )
+        val bounds = SceneLayoutPolicy.bounds(value)
+
+        assertEquals(0.225f, bounds.width, 0.0001f)
+        assertEquals(0.7111111f, bounds.height, 0.0001f)
+        assertTrue(value.x + bounds.width <= 1.0001f)
+        assertTrue(value.y + bounds.height <= 1.0001f)
+    }
+
+    @Test
+    fun portraitRotationLimitsLandscapeSourceWidthToFitCanvas() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0f, y = 0f, width = 1f, z = 0, rotationDegrees = 270)
+        )
+        assertEquals(9f / 16f, value.width, 0.0001f)
+        assertEquals(1f, SceneLayoutPolicy.bounds(value).height, 0.0001f)
+    }
+
+    @Test
+    fun spriteTransformMatchesRotatedDestinationBounds() {
+        val layout = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.2f, y = 0.1f, width = 0.3f, z = 0, rotationDegrees = 90)
+        )
+        val transform = SceneLayoutPolicy.spriteTransform(layout)
+        val bounds = SceneLayoutPolicy.bounds(layout)
+
+        assertEquals(bounds.width, transform.scaleX, 0.0001f)
+        assertEquals(bounds.height, transform.scaleY, 0.0001f)
+        assertEquals(layout.x, transform.positionX, 0.0001f)
+        assertEquals(layout.y, transform.positionY, 0.0001f)
+        assertEquals(90, transform.rotationDegrees)
+    }
+
+    @Test
+    fun rotateAroundCenterPreservesVisualCenterWhenCanvasAllows() {
+        val start = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.35f, y = 0.30f, width = 0.3f, z = 0)
+        )
+        val oldBounds = SceneLayoutPolicy.bounds(start)
+        val oldCenterX = start.x + oldBounds.width / 2f
+        val oldCenterY = start.y + oldBounds.height / 2f
+
+        val rotated = SceneLayoutPolicy.rotateAroundCenter(start, 90)
+        val newBounds = SceneLayoutPolicy.bounds(rotated)
+
+        assertEquals(oldCenterX, rotated.x + newBounds.width / 2f, 0.0001f)
+        assertEquals(oldCenterY, rotated.y + newBounds.height / 2f, 0.0001f)
+        assertEquals(90, rotated.rotationDegrees)
+    }
+
+    @Test
+    fun rotationNormalizationRoundsToQuarterTurns() {
+        assertEquals(270, SceneLayoutPolicy.normalizeRotation(-90))
+        assertEquals(90, SceneLayoutPolicy.normalizeRotation(88))
+        assertEquals(0, SceneLayoutPolicy.normalizeRotation(361))
     }
 
     @Test
@@ -99,6 +160,6 @@ class SceneLayoutPolicyTest {
 
         assertEquals(0.18f, value.width, 0.0001f)
         assertTrue(value.x <= 0.82f)
-        assertTrue(value.y + 0.18f * 9f / 16f <= 1.0001f)
+        assertTrue(value.y + 0.18f <= 1.0001f)
     }
 }

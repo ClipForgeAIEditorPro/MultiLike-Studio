@@ -405,7 +405,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
                     z = item.optInt("z", index),
                     visible = item.optBoolean("visible", true),
                     opacity = item.optDouble("opacity", 1.0).toFloat()
-                        .takeIf { it.isFinite() } ?: 1f
+                        .takeIf { it.isFinite() } ?: 1f,
+                    rotationDegrees = item.optInt("rotationDegrees", 0)
                 )
             )
             videos += VideoInput(
@@ -497,10 +498,10 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 }
             }
         }
-        val widthPercent = input.layout.width * 100f
-        val heightPercent = if (input.layout.width >= 0.999f) 100f else widthPercent * 9f / 16f
-        filter.setScale(widthPercent, heightPercent)
-        filter.setPosition(input.layout.x * 100f, input.layout.y * 100f)
+        val transform = SceneLayoutPolicy.spriteTransform(input.layout)
+        filter.setScale(transform.scaleX * 100f, transform.scaleY * 100f)
+        filter.setPosition(transform.positionX * 100f, transform.positionY * 100f)
+        filter.setRotation(transform.rotationDegrees)
         filter.setAlpha(SceneLayerVisibilityPolicy.alpha(input.layout.visible, input.layout.opacity))
         surfaceFilters += filter
         surfaceFiltersBySource[input.sourceId] = filter
@@ -519,24 +520,24 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val width = intent.getFloatExtra(EXTRA_LAYER_WIDTH, Float.NaN)
         val visible = intent.getBooleanExtra(EXTRA_LAYER_VISIBLE, true)
         val opacity = intent.getFloatExtra(EXTRA_LAYER_OPACITY, 1f)
+        val rotationDegrees = intent.getIntExtra(EXTRA_LAYER_ROTATION, 0)
         if (!x.isFinite() || !y.isFinite() || !width.isFinite() || !opacity.isFinite()) return
 
         val filter = surfaceFiltersBySource[sourceId] ?: return
         val layout = SceneLayoutPolicy.clamp(
             SceneLayerLayout(
                 x = x, y = y, width = width, z = 0,
-                visible = visible, opacity = opacity
+                visible = visible,
+                opacity = opacity,
+                rotationDegrees = rotationDegrees
             )
         )
-        val heightPercent = if (layout.width >= 0.999f) {
-            100f
-        } else {
-            layout.width * 9f / 16f * 100f
-        }
-        // Only update the existing sprite transform. Recreating the GL filter
-        // would replace its SurfaceTexture and interrupt the RTSP decoder.
-        filter.setScale(layout.width * 100f, heightPercent)
-        filter.setPosition(layout.x * 100f, layout.y * 100f)
+        val transform = SceneLayoutPolicy.spriteTransform(layout)
+        // Update the existing sprite transform. Recreating it would replace its
+        // SurfaceTexture and interrupt the RTSP decoder.
+        filter.setScale(transform.scaleX * 100f, transform.scaleY * 100f)
+        filter.setPosition(transform.positionX * 100f, transform.positionY * 100f)
+        filter.setRotation(transform.rotationDegrees)
         filter.setAlpha(SceneLayerVisibilityPolicy.alpha(layout.visible, layout.opacity))
     }
 
@@ -760,6 +761,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_LAYER_WIDTH = "scene.layer.width"
         const val EXTRA_LAYER_VISIBLE = "scene.layer.visible"
         const val EXTRA_LAYER_OPACITY = "scene.layer.opacity"
+        const val EXTRA_LAYER_ROTATION = "scene.layer.rotation"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"

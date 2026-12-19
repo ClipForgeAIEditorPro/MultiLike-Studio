@@ -76,6 +76,8 @@ class SceneEditorActivity : Activity() {
     private lateinit var visibilityLayerButton: Button
     private lateinit var opacityLabel: TextView
     private lateinit var opacitySeekBar: SeekBar
+    private lateinit var rotationLabel: TextView
+    private lateinit var rotateLayerButton: Button
     private var bindingOpacityControl = false
     private var opacityGestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var selectedLayerId: String? = null
@@ -280,6 +282,25 @@ class SceneEditorActivity : Activity() {
         root.addView(layerControlBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
         ).apply { topMargin = dp(4) })
+
+        val rotationBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        rotationLabel = label("Giro: —", 11f, Color.rgb(170, 177, 190))
+        rotateLayerButton = Button(this).apply {
+            text = "Girar 90°"
+            isEnabled = false
+            setOnClickListener { rotateSelectedLayer() }
+        }
+        rotationBar.addView(rotationLabel, LinearLayout.LayoutParams(0, dp(38), 1f))
+        rotationBar.addView(
+            rotateLayerButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38))
+        )
+        root.addView(rotationBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(38)
+        ).apply { topMargin = dp(2) })
 
         val opacityBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -707,6 +728,7 @@ class SceneEditorActivity : Activity() {
                 .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0))
                 .put("visible", layout.visible)
                 .put("opacity", layout.opacity)
+                .put("rotationDegrees", layout.rotationDegrees)
         }
         if (videoInputs.isEmpty()) {
             status.text = "Activa al menos el juego o la webcam antes de emitir."
@@ -1079,14 +1101,14 @@ class SceneEditorActivity : Activity() {
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     if (gestureLocked) return false
-                    val oldWidth = width
-                    val oldHeight = if (oldWidth >= 0.999f) 1f else oldWidth * 9f / 16f
-                    width = (width * detector.scaleFactor).coerceIn(0.18f, 1f)
-                    val newHeight = if (width >= 0.999f) 1f else width * 9f / 16f
-                    val centerX = x + oldWidth / 2f
-                    val centerY = y + oldHeight / 2f
-                    x = if (width >= 0.999f) 0f else (centerX - width / 2f).coerceIn(0f, 1f - width)
-                    y = if (width >= 0.999f) 0f else (centerY - newHeight / 2f).coerceIn(0f, 1f - newHeight)
+                    val current = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+                    val resized = SceneLayoutPolicy.resizeAroundCenter(
+                        current,
+                        width * detector.scaleFactor
+                    )
+                    x = resized.x
+                    y = resized.y
+                    width = resized.width
                     updateLayer(layer, x, y, width)
                     return true
                 }
@@ -1126,9 +1148,10 @@ class SceneEditorActivity : Activity() {
                         val canvasHeight = canvas.height.toFloat().coerceAtLeast(1f)
                         val dx = (event.rawX - downX) / canvasWidth
                         val dy = (event.rawY - downY) / canvasHeight
-                        val height = if (width >= 0.999f) 1f else width * 9f / 16f
-                        x = if (width >= 0.999f) 0f else (originX + dx).coerceIn(0f, 1f - width)
-                        y = if (width >= 0.999f) 0f else (originY + dy).coerceIn(0f, 1f - height)
+                        val current = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+                        val bounds = SceneLayoutPolicy.bounds(current)
+                        x = (originX + dx).coerceIn(0f, 1f - bounds.width)
+                        y = (originY + dy).coerceIn(0f, 1f - bounds.height)
                         updateLayer(layer, x, y, width)
                     }
                     true
@@ -1195,7 +1218,9 @@ class SceneEditorActivity : Activity() {
             !::lockLayerButton.isInitialized ||
             !::visibilityLayerButton.isInitialized ||
             !::opacityLabel.isInitialized ||
-            !::opacitySeekBar.isInitialized) return
+            !::opacitySeekBar.isInitialized ||
+            !::rotationLabel.isInitialized ||
+            !::rotateLayerButton.isInitialized) return
         val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
         if (selected == null) {
             selectedLayerLabel.text = "Capa: toca una señal para seleccionarla"
@@ -1208,6 +1233,8 @@ class SceneEditorActivity : Activity() {
             opacitySeekBar.progress = 100
             opacitySeekBar.isEnabled = false
             bindingOpacityControl = false
+            rotationLabel.text = "Giro: —"
+            rotateLayerButton.isEnabled = false
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
@@ -1221,6 +1248,28 @@ class SceneEditorActivity : Activity() {
         opacitySeekBar.progress = (layout.opacity * 100f).roundToInt().coerceIn(0, 100)
         opacitySeekBar.isEnabled = true
         bindingOpacityControl = false
+        rotationLabel.text = "Giro: ${layout.rotationDegrees}°"
+        rotateLayerButton.isEnabled = !layout.locked
+    }
+
+    private fun rotateSelectedLayer() {
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId } ?: return
+        val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        if (current.locked) return
+        val before = captureLayoutSnapshot()
+        val updated = SceneLayoutPolicy.rotateAroundCenter(
+            current,
+            current.rotationDegrees + 90
+        )
+        selected.frame.tag = updated
+        applyLayerLayout(selected.frame, updated)
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+        if (broadcastActive) {
+            queueLiveLayerLayoutUpdate(selected, updated)
+            updateLiveLayerChrome()
+        }
     }
 
     private fun commitOpacityGesture() {
@@ -1362,6 +1411,7 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_LAYER_WIDTH, layout.width)
             putExtra(SceneBroadcastService.EXTRA_LAYER_VISIBLE, layout.visible)
             putExtra(SceneBroadcastService.EXTRA_LAYER_OPACITY, layout.opacity)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_ROTATION, layout.rotationDegrees)
         }
         runCatching { startService(intent) }
     }
@@ -1379,16 +1429,25 @@ class SceneEditorActivity : Activity() {
         val canvasHeight = canvas.height
         if (canvasWidth <= 0 || canvasHeight <= 0) return
 
-        val width = (canvasWidth * layout.width).roundToInt().coerceAtLeast(dp(64))
-        val height = if (layout.width >= 0.999f && layout.x == 0f && layout.y == 0f) {
-            canvasHeight
-        } else {
-            (width * 9f / 16f).roundToInt()
-        }
+        val bounds = SceneLayoutPolicy.bounds(layout)
+        val width = (canvasWidth * bounds.width).roundToInt().coerceAtLeast(1)
+        val height = (canvasHeight * bounds.height).roundToInt().coerceAtLeast(1)
         val params = FrameLayout.LayoutParams(width, height)
         params.leftMargin = (canvasWidth * layout.x).roundToInt()
         params.topMargin = (canvasHeight * layout.y).roundToInt()
         frame.layoutParams = params
+
+        // The player keeps native landscape dimensions and rotates around its
+        // center inside the portrait/landscape destination rectangle.
+        val playerView = frame.getChildAt(0) as? PlayerView ?: return
+        val sourceWidth = (canvasWidth * layout.width).roundToInt().coerceAtLeast(1)
+        val sourceHeight = (canvasHeight * layout.width).roundToInt().coerceAtLeast(1)
+        playerView.rotation = layout.rotationDegrees.toFloat()
+        playerView.layoutParams = FrameLayout.LayoutParams(
+            sourceWidth,
+            sourceHeight,
+            Gravity.CENTER
+        )
     }
 
     private fun loadLayout(sourceId: String): SceneLayerLayout? {
@@ -1402,7 +1461,8 @@ class SceneEditorActivity : Activity() {
             z = item.optInt("z", 0),
             locked = item.optBoolean("locked", false),
             visible = item.optBoolean("visible", true),
-            opacity = item.optDouble("opacity", 1.0).toFloat()
+            opacity = item.optDouble("opacity", 1.0).toFloat(),
+            rotationDegrees = item.optInt("rotationDegrees", 0)
         )
     }
 
@@ -1420,7 +1480,8 @@ class SceneEditorActivity : Activity() {
                 .put("z", layerZ)
                 .put("locked", layout.locked)
                 .put("visible", layout.visible)
-                .put("opacity", layout.opacity))
+                .put("opacity", layout.opacity)
+                .put("rotationDegrees", layout.rotationDegrees))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }

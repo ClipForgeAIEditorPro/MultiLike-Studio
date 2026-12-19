@@ -95,6 +95,19 @@ class SceneLayoutHistoryTest {
     }
 
     @Test
+    fun rotationChangesAreUndoableAndRedoable() {
+        val history = SceneLayoutHistory()
+        val rotated = original.toMutableMap().apply {
+            put("camera", getValue("camera").copy(rotationDegrees = 90))
+        }
+
+        history.record(original, rotated)
+
+        assertEquals(original, history.undo(rotated))
+        assertEquals(rotated, history.redo(original))
+    }
+
+    @Test
     fun boundsUndoHistory() {
         val history = SceneLayoutHistory(maxEntries = 2)
         val second = mapOf("game" to SceneLayerLayout(0.1f, 0f, 1f, 0))

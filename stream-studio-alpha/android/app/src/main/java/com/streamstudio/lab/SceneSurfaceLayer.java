@@ -45,4 +45,8 @@ final class SceneSurfaceLayer {
     void setAlpha(float alpha) {
         delegate.setAlpha(Math.max(0f, Math.min(1f, alpha)));
     }
+
+    void setRotation(int degrees) {
+        delegate.setRotation(degrees);
+    }
 }
