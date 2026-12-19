@@ -356,34 +356,45 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 runCatching {
                     filter.setDefaultBufferSize(outputWidth, outputHeight)
                     val surface = filter.surface ?: return@runCatching
-                    val player = ExoPlayer.Builder(applicationContext)
-                        .setLoadControl(
-                            DefaultLoadControl.Builder()
-                                .setBufferDurationsMs(300, 1_000, 100, 250)
-                                .build()
-                        )
-                        .build()
-                    player.volume = 0f
-                    player.trackSelectionParameters = player.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                        .build()
-                    player.setVideoSurface(surface)
-                    // ADB reverse carries the RTSP control/data path over the USB tunnel.
-                    // Force interleaved RTP over TCP so broadcast does not depend on UDP
-                    // forwarding through the USB tunnel.
-                    val rtspSource = RtspMediaSource.Factory()
-                        .setForceUseRtpTcp(true)
-                        .createMediaSource(MediaItem.fromUri(input.streamUrl))
-                    player.setMediaSource(rtspSource)
-                    player.addListener(object : Player.Listener {
-                        override fun onPlayerError(error: PlaybackException) {
-                            publishStatus("Se perdió la señal de " + input.displayName.take(60))
+                    var player: ExoPlayer? = null
+                    try {
+                        val created = ExoPlayer.Builder(applicationContext)
+                            .setLoadControl(
+                                DefaultLoadControl.Builder()
+                                    .setBufferDurationsMs(300, 1_000, 100, 250)
+                                    .build()
+                            )
+                            .build()
+                        player = created
+                        // Register ownership immediately: every later setup step may fail.
+                        videoPlayers += created
+                        created.volume = 0f
+                        created.trackSelectionParameters = created.trackSelectionParameters
+                            .buildUpon()
+                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                            .build()
+                        created.setVideoSurface(surface)
+                        // ADB reverse carries the RTSP control/data path over the USB tunnel.
+                        // Force interleaved RTP over TCP so broadcast does not depend on UDP
+                        // forwarding through the USB tunnel.
+                        val rtspSource = RtspMediaSource.Factory()
+                            .setForceUseRtpTcp(true)
+                            .createMediaSource(MediaItem.fromUri(input.streamUrl))
+                        created.setMediaSource(rtspSource)
+                        created.addListener(object : Player.Listener {
+                            override fun onPlayerError(error: PlaybackException) {
+                                publishStatus("Se perdió la señal de " + input.displayName.take(60))
+                            }
+                        })
+                        created.prepare()
+                        created.playWhenReady = true
+                    } catch (error: Exception) {
+                        player?.let { failedPlayer ->
+                            videoPlayers.remove(failedPlayer)
+                            runCatching { failedPlayer.release() }
                         }
-                    })
-                    videoPlayers += player
-                    player.prepare()
-                    player.playWhenReady = true
+                        throw error
+                    }
                 }.onFailure {
                     publishStatus("No se pudo abrir la señal de " + input.displayName.take(60))
                 }
