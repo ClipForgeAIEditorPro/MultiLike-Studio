@@ -14,16 +14,16 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 
 - Descubre ventanas activas, cámaras DirectShow/Media Foundation, micrófonos y audio de salida WASAPI.
 - Captura cada fuente de forma independiente. El juego no debe quedar pegado permanentemente a la webcam ni al micrófono.
-- Publica los medios de cada fuente al celular y recibe órdenes para iniciar, pausar, cambiar o liberar una fuente.
+- Expone catálogo y órdenes de inicio/parada por fuente mediante HTTP en 127.0.0.1:8766. El teléfono accede por ADB reverse USB. Publica cada fuente como un RTSP independiente en MediaMTX local, con un identificador por fuente.
 - El capturador funciona separado de su interfaz: cerrar la ventana de ajustes no debe terminar una captura que está en uso.
 - Usa codificación por hardware cuando esté disponible (Intel Quick Sync en este equipo), con degradación medida y seleccionable. No debe forzar una codificación software pesada como ruta normal.
 - No publica claves RTMP ni envía la emisión final a plataformas; la salida final la controla el celular.
 
 ### Aplicación Android
 
-- Descubre y empareja la laptop en una red local privada o por conexión USB compatible.
+- En esta iteración consulta la laptop por USB ADB reverse; la detección y emparejamiento Wi-Fi autenticado todavía no están implementados.
 - Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema.
-- Decodifica las fuentes seleccionadas y compone la escena en el celular mediante superficies y EGL/OpenGL ES.
+- La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado y URL RTSP. La decodificación simultánea de esos flujos y el compositor EGL/OpenGL ES aún no están conectados a esa pantalla.
 - Permite ordenar capas, mover, escalar, recortar, ajustar visibilidad y volumen de cada fuente, y preparar cambios antes de aplicarlos al directo.
 - Mezcla audio por fuente, mantiene sincronía A/V y codifica una salida final. Inicialmente una salida RTMP real; multistream y Dual Canvas vendrán después de validar el motor base.
 
@@ -38,7 +38,7 @@ El canal de control no se mezcla con el audio/video. El protocolo debe incluir:
 - Señal de vida: detectar pérdida de enlace y marcar fuentes sin señal sin borrar la escena del teléfono.
 - Revisiones de escena y confirmaciones: aceptar cambios con revisión monotónica para evitar que dos dispositivos sobrescriban silenciosamente la configuración.
 
-El transporte de medios tendrá un flujo independiente por fuente, buffers acotados y reconexión aislada. No se abrirán puertos del router ni se dependerá de un servidor en la nube. La exposición de red debe estar desactivada hasta completar emparejamiento y controles de acceso.
+El transporte actual usa un publisher RTSP por fuente hacia MediaMTX enlazado a loopback; ADB reverse transporta el tráfico al teléfono. No hay acceso Wi-Fi ni emparejamiento propio todavía. Antes de exponer un agente a LAN se deberá implementar pairing, autenticación mutua y cifrado. No abrir puertos del router ni depender de nube.
 
 ## Contrato inicial del catálogo de fuentes
 
@@ -56,18 +56,18 @@ Las ventanas usan identidad de sesión (proceso + handle), por lo que el ID pued
 
 ## Estado real frente al objetivo
 
-Implementado ahora: inventario local de ventanas, cámaras y micrófonos mediante FFmpeg/DirectShow, audio del sistema cuando el helper WASAPI está presente, IDs deterministas para dispositivos y pruebas unitarias del parser.
+Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente de control limitado a 127.0.0.1 y USB ADB; endpoints para estado e inicio/parada; workers de captura separados; publishers RTSP independientes y pruebas de CI para el parser, API y construcción de comandos. Android presenta el catálogo y controla cada worker de forma individual.
 
-Todavía no implementado: servicio de emparejamiento remoto, selección de fuente desde el teléfono, captura independiente de todas las fuentes, transporte simultáneo de varias fuentes, compositor Android de escenas y mezcla individual por fuente. La vista RTSP única actual es una prueba de transporte, no el mezclador final.
+Pendiente: validar cámaras y audio reales en laptop; comprobar conexión/decodificación RTSP real en Motorola; previsualización simultánea; lienzo multicapa y transformaciones; mezcla independiente de audio; compositor EGL/OpenGL ES conectado al encoder RootEncoder; salida RTMP de esa escena. La ruta de juego usa GDI provisional y debe migrar a Windows Graphics Capture/D3D11 después de medir.
 
 ## Orden de implementación
 
-1. Catálogo de fuentes fiable y testeado en Windows.
-2. Agente Windows en segundo plano con emparejamiento local autenticado y comandos de captura.
-3. Publicación independiente de ventana/juego, webcam, micrófono y audio del sistema.
-4. Receptor Android multi-fuente con previsualizaciones y estados de señal.
-5. Compositor de escena en Android: capas, transformaciones, recorte y mezcla de audio.
-6. Codificador final en Android, destinos RTMP y pruebas físicas de estabilidad.
-7. Dual Canvas y multistream una vez que una emisión móvil completa esté validada.
+1. Validar físicamente los publishers independientes y la conexión RTSP por USB en el Motorola.
+2. Crear previsualizaciones independientes en Android y estado fiable de señal/latencia.
+3. Construir el lienzo de escenas: orden, posición, tamaño, recorte, visibilidad y persistencia.
+4. Componer vídeo y mezclar audio por fuente en EGL/OpenGL ES, con superficies entregadas al encoder Android.
+5. Transmitir la escena final por RTMP desde el celular y validar sincronía/temperatura.
+6. Reemplazar GDI por Windows Graphics Capture/D3D11 y medir el uso de CPU/GPU/QSV.
+7. Dual Canvas y multistream una vez validada una emisión móvil completa.
 
 No declarar un bloque terminado solo porque compile: cada bloque requiere pruebas de integración y medición en hardware real.
