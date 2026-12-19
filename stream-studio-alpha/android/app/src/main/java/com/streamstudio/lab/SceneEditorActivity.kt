@@ -171,7 +171,9 @@ class SceneEditorActivity : Activity() {
         val audio = active.filter { it.kind == "microphone" || it.kind == "system_audio" }
 
         unsupportedVideoCount = (videos.size - 2).coerceAtLeast(0)
-        val selectedVideos = videos.take(2)
+        val selectedVideos = videos.take(2).sortedBy { stream ->
+            loadLayout(stream.sourceId)?.z ?: if (stream.kind == "window") 0 else 1
+        }
 
         if (selectedVideos.isEmpty()) {
             status.text = "No hay vídeo activo. Inicia el juego o la webcam desde Fuentes de mi laptop."
@@ -308,6 +310,7 @@ class SceneEditorActivity : Activity() {
         player.prepare()
         player.playWhenReady = true
 
+        frame.tag = layout
         val layer = VideoLayer(stream, frame, player, layout, stateLabel)
         layers.add(layer)
         canvas.addView(frame)
@@ -321,15 +324,15 @@ class SceneEditorActivity : Activity() {
         var width = layer.layout.width
         var downX = 0f
         var downY = 0f
-        var originX = x
-        var originY = y
-
         val scaleDetector = ScaleGestureDetector(this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    val oldWidth = width
                     width = (width * detector.scaleFactor).coerceIn(0.18f, 1f)
-                    x = (x + (originX - x) * 0.1f).coerceIn(0f, 1f - width)
-                    y = (y + (originY - y) * 0.1f).coerceIn(0f, 1f - width)
+                    val centerX = x + oldWidth / 2f
+                    val centerY = y + oldWidth / 2f
+                    x = (centerX - width / 2f).coerceIn(0f, 1f - width)
+                    y = (centerY - width / 2f).coerceIn(0f, 1f - width)
                     updateLayer(layer, x, y, width)
                     return true
                 }
@@ -341,8 +344,6 @@ class SceneEditorActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
-                    originX = x
-                    originY = y
                     view.bringToFront()
                     canvas.invalidate()
                     true
@@ -424,7 +425,6 @@ class SceneEditorActivity : Activity() {
 
     private fun releaseLayers() {
         layers.forEach { layer ->
-            layer.frame.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
             layer.player.stop()
             layer.player.release()
             layer.frame.removeAllViews()
