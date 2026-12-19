@@ -2,83 +2,214 @@ package com.streamstudio.lab
 
 import android.app.Activity
 import android.content.Intent
-import android.os.Bundle
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
-import android.widget.*
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
-import androidx.media3.ui.PlayerView
-import androidx.media3.exoplayer.analytics.AnalyticsListener
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.util.concurrent.Executors
 
-@UnstableApi
 class MainActivity : Activity() {
-    private var player: ExoPlayer? = null
-    private lateinit var preview: PlayerView
-    private lateinit var status: TextView
-    private lateinit var stats: TextView
-    private lateinit var address: EditText
-    private var decoder = "—"
-    private var dropped = 0
-    private var firstFrame = false
-    private fun dp(v:Int) = (v * resources.displayMetrics.density).toInt()
-    private fun text(s:String, size:Float) = TextView(this).apply { text=s; textSize=size; setTextColor(Color.WHITE) }
+    private val worker = Executors.newSingleThreadExecutor()
+    private lateinit var connectionStatus: TextView
+    private lateinit var refreshButton: Button
+    private var connectionCheckInFlight = false
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun label(value: String, size: Float, color: Int = COLOR_TEXT, bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            if (bold) setTypeface(typeface, Typeface.BOLD)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val root=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(18),dp(30),dp(18),dp(18)); setBackgroundColor(Color.rgb(22,23,28)) }
-        root.addView(text("MULTILIKE STUDIO",24f))
-        root.addView(text("Laptop como fuente · Celular como director",14f))
-        root.addView(Button(this).apply {
-            text = "Fuentes de mi laptop"
-            contentDescription = "Consultar ventanas, cámaras y audio detectados en la laptop"
-            setOnClickListener { startActivity(Intent(this@MainActivity, PcSourcesActivity::class.java)) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
-        root.addView(Button(this).apply {
-            text = "Abrir estudio RTMP autónomo"
-            contentDescription = "Abrir el modo autónomo de emisión desde la cámara del teléfono"
-            setOnClickListener { startActivity(Intent(this@MainActivity, RtmpStudioActivity::class.java)) }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)).apply { topMargin = dp(12) })
-        address=EditText(this).apply { setSingleLine(true); setText("rtsp://127.0.0.1:8554/pc"); hint="Dirección local RTSP"; inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI; contentDescription="Dirección RTSP del capturador" }
-        root.addView(address)
-        val buttons=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL }
-        buttons.addView(Button(this).apply { text="Conectar"; contentDescription="Conectar al capturador de Windows"; setOnClickListener { connect() } },LinearLayout.LayoutParams(0,dp(48),1f))
-        buttons.addView(Button(this).apply { text="Detener"; contentDescription="Detener recepción de video"; setOnClickListener { release(); status.text="Desconectado"; stats.text="Sin recepción" } },LinearLayout.LayoutParams(0,dp(48),1f))
-        root.addView(buttons)
-        status=text("Desconectado",16f); root.addView(status)
-        preview=PlayerView(this).apply { useController=false; setBackgroundColor(Color.BLACK); contentDescription="Vista previa del video recibido" }
-        root.addView(preview,LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1f))
-        stats=text("Sin recepción",14f); root.addView(stats)
-        root.addView(text("Conecta el cable USB, acepta la depuración y ejecuta INICIAR.cmd en Windows.",13f))
-        setContentView(root)
-    }
-    private fun connect() {
-        // This lab intentionally supports loopback over ADB only.
-        val url=address.text.toString().trim()
-        if(url != "rtsp://127.0.0.1:8554/pc") { status.text="Usa la dirección USB indicada para esta prueba."; return }
-        release(); decoder="—"; dropped=0; firstFrame=false; stats.text="Esperando video…"; status.text="Conectando…"
-        // Buffer corto: menos retraso en la vista previa por USB.
-        val load=androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(200,500,100,200).build()
-        val p=ExoPlayer.Builder(this).setLoadControl(load).build(); player=p; preview.player=p
-        p.addAnalyticsListener(object:AnalyticsListener {
-            override fun onVideoDecoderInitialized(eventTime:AnalyticsListener.EventTime,decoderName:String,initializedTimestampMs:Long,initializationDurationMs:Long) { decoder=decoderName; refresh() }
-            override fun onDroppedVideoFrames(eventTime:AnalyticsListener.EventTime,droppedFrames:Int,elapsedMs:Long) { dropped+=droppedFrames; refresh() }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(30), dp(20), dp(24))
+            setBackgroundColor(COLOR_BACKGROUND)
+        }
+
+        content.addView(label("MULTILIKE STUDIO", 13f, COLOR_ACCENT, true))
+        content.addView(label("Tu laptop juega.\nTu celular dirige el directo.", 27f, COLOR_TEXT, true).apply {
+            setPadding(0, dp(8), 0, dp(8))
         })
-        p.addListener(object:Player.Listener {
-            override fun onPlaybackStateChanged(state:Int) { status.text=when(state){ Player.STATE_BUFFERING->"Recibiendo datos…"; Player.STATE_READY->if(firstFrame) "Video recibido" else "Esperando primer fotograma…"; Player.STATE_ENDED->"Recepción finalizada"; else->"Esperando conexión" }; refresh() }
-            override fun onRenderedFirstFrame() { firstFrame=true; status.text="Video recibido"; refresh() }
-            override fun onVideoSizeChanged(videoSize:androidx.media3.common.VideoSize){ refresh() }
-            override fun onPlayerError(error:PlaybackException) { status.text="Error ${error.errorCodeName}: ${error.message ?: "sin detalle"}"; refresh() }
+        content.addView(label(
+            "Captura las señales en Windows, organiza tus escenas desde Android y envía la transmisión desde el teléfono.",
+            14f,
+            COLOR_MUTED
+        ).apply {
+            setPadding(0, 0, 0, dp(20))
         })
-        val source=RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(MediaItem.fromUri(url))
-        p.setMediaSource(source); p.prepare(); p.playWhenReady=true
+
+        addActionCard(
+            content,
+            "01  ·  FUENTES DE LA LAPTOP",
+            "Conectar juego y dispositivos",
+            "Activa por separado el juego o ventana, webcam, micrófono y audio del sistema.",
+            "Abrir fuentes",
+            COLOR_ACCENT
+        ) {
+            startActivity(Intent(this, PcSourcesActivity::class.java))
+        }
+
+        addActionCard(
+            content,
+            "02  ·  ESTUDIO PRINCIPAL",
+            "Editor de escenas",
+            "Ordena hasta dos capas de vídeo, ajusta su tamaño, mezcla el audio y configura la salida RTMP.",
+            "Abrir editor de escenas",
+            COLOR_ACCENT
+        ) {
+            startActivity(Intent(this, SceneEditorActivity::class.java))
+        }
+
+        addActionCard(
+            content,
+            "03  ·  MODO AUTÓNOMO",
+            "Cámara o pantalla del teléfono",
+            "Abre el modo alternativo de emisión que utiliza la cámara o la captura de pantalla de Android.",
+            "Abrir modo autónomo",
+            COLOR_MUTED
+        ) {
+            startActivity(Intent(this, RtmpStudioActivity::class.java))
+        }
+
+        val statusPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = panelBackground()
+        }
+        statusPanel.addView(label("CONEXIÓN CON WINDOWS", 11f, COLOR_MUTED, true))
+        connectionStatus = label("Comprobando el servidor local…", 13f, COLOR_WARNING).apply {
+            setPadding(0, dp(6), 0, 0)
+        }
+        statusPanel.addView(connectionStatus)
+        content.addView(statusPanel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(4) })
+
+        refreshButton = Button(this).apply {
+            text = "Comprobar conexión"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(COLOR_BUTTON)
+            setOnClickListener { refreshConnection() }
+        }
+        content.addView(refreshButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(46)
+        ).apply { topMargin = dp(10) })
+
+        content.addView(label(
+            "Para usar el flujo principal: conecta el Motorola por USB, autoriza la depuración y ejecuta INICIAR-SERVIDOR-LOCAL.cmd en Windows.",
+            11f,
+            COLOR_MUTED
+        ).apply { setPadding(0, dp(16), 0, 0) })
+
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+        setContentView(scroll)
+        refreshConnection()
     }
-    private fun refresh() { val size=player?.videoSize; stats.text="Resolución: ${size?.width ?: 0} × ${size?.height ?: 0}\nDecodificador: $decoder\nFotogramas descartados notificados: $dropped" }
-    private fun release() { preview.player=null; player?.release(); player=null }
-    override fun onStop() { super.onStop(); release(); status.text="Desconectado al salir"; stats.text="Sin recepción" }
+
+    private fun addActionCard(
+        parent: LinearLayout,
+        eyebrow: String,
+        title: String,
+        description: String,
+        actionLabel: String,
+        accent: Int,
+        action: () -> Unit
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(14), dp(15), dp(13))
+            background = panelBackground(accent)
+            isClickable = true
+            isFocusable = true
+            contentDescription = "$title. $description"
+            setOnClickListener { action() }
+        }
+        card.addView(label(eyebrow, 10f, accent, true))
+        card.addView(label(title, 19f, COLOR_TEXT, true).apply {
+            setPadding(0, dp(6), 0, dp(4))
+        })
+        card.addView(label(description, 12f, COLOR_MUTED))
+        card.addView(label(actionLabel.uppercase(), 11f, accent, true).apply {
+            setPadding(0, dp(12), 0, 0)
+        })
+        parent.addView(card, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(12) })
+    }
+
+    private fun panelBackground(accent: Int = COLOR_BORDER) = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(14).toFloat()
+        setColor(COLOR_PANEL)
+        setStroke(dp(1), accent)
+    }
+
+    private fun refreshConnection() {
+        if (connectionCheckInFlight) return
+        connectionCheckInFlight = true
+        refreshButton.isEnabled = false
+        connectionStatus.text = "Comprobando el agente de la laptop…"
+        connectionStatus.setTextColor(COLOR_WARNING)
+
+        worker.execute {
+            val result = runCatching { PcAgentClient.fetchSources() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                connectionCheckInFlight = false
+                refreshButton.isEnabled = true
+                val catalog = result.getOrNull()
+                if (catalog == null) {
+                    connectionStatus.text =
+                        "Laptop sin conexión. Inicia INICIAR-SERVIDOR-LOCAL.cmd y revisa el cable USB y la autorización ADB."
+                    connectionStatus.setTextColor(COLOR_WARNING)
+                } else if (catalog.sources.isEmpty()) {
+                    connectionStatus.text =
+                        "Laptop conectada. No hay fuentes detectadas; abre Fuentes de la laptop para actualizar."
+                    connectionStatus.setTextColor(COLOR_WARNING)
+                } else {
+                    connectionStatus.text =
+                        "Laptop conectada · ${catalog.sources.size} fuentes detectadas · captura WGC: ${catalog.windowCaptureBackend.uppercase()}"
+                    connectionStatus.setTextColor(COLOR_SUCCESS)
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val COLOR_BACKGROUND = 0xFF12151C.toInt()
+        const val COLOR_PANEL = 0xFF1D232D.toInt()
+        const val COLOR_BORDER = 0xFF344052.toInt()
+        const val COLOR_TEXT = 0xFFF2F5FA.toInt()
+        const val COLOR_MUTED = 0xFFAAB4C2.toInt()
+        const val COLOR_ACCENT = 0xFF4CCAE0.toInt()
+        const val COLOR_BUTTON = 0xFF287E93.toInt()
+        const val COLOR_WARNING = 0xFFF1B85B.toInt()
+        const val COLOR_SUCCESS = 0xFF5BD69F.toInt()
+    }
 }
