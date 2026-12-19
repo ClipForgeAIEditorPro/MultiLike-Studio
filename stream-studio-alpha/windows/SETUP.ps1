@@ -45,6 +45,22 @@ function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$La
     }
 }
 
+function Update-PublishedAsset([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
+    $staging = $Destination + '.update'
+    try {
+        Download-File $Url $staging $Label
+        if ((Get-Item -LiteralPath $staging).Length -lt $MinimumBytes) {
+            throw ("La actualización de " + $Label + " no alcanzó el tamaño mínimo esperado.")
+        }
+        Move-Item -LiteralPath $staging -Destination $Destination -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Invoke-MultiLikeNativeProcess([string]$FilePath, [string]$Arguments) {
     $startInfo = New-Object System.Diagnostics.ProcessStartInfo
     $startInfo.FileName = $FilePath
@@ -135,6 +151,10 @@ try {
     # WGC is the preferred capture path for DirectX/game windows.
     $wgcHelper = Join-Path $toolsPath 'multilike-capture-wgc.exe'
     Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe" $wgcHelper 'Capturador de ventanas y juegos (WGC)' 1024
+    # Refresh the local control scripts so this setup also updates an existing installation.
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/server-only.ps1" (Join-Path $PSScriptRoot 'server-only.ps1') 'Controlador del servidor local' 1024
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/AGENTE-LOCAL.ps1" (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') 'Agente de captura local' 1024
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/INICIAR-SERVIDOR-LOCAL.cmd" (Join-Path $PSScriptRoot 'INICIAR-SERVIDOR-LOCAL.cmd') 'Iniciador del servidor local' 100
     $wgcVersion = & $wgcHelper --version 2>&1 | Select-Object -First 1
     if ($LASTEXITCODE -ne 0) { throw 'El capturador WGC no superó la comprobación de ejecución.' }
 
