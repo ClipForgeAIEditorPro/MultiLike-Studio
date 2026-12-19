@@ -182,7 +182,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val audioArray = root.optJSONArray("audios")
             ?: throw IllegalArgumentException("Audio sources are missing.")
         require(videoArray.length() in 1..2)
-        require(audioArray.length() in 1..2)
+        require(audioArray.length() in 0..2)
 
         val videos = ArrayList<VideoInput>(videoArray.length())
         val audios = ArrayList<AudioInput>(audioArray.length())
