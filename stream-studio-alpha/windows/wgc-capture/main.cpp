@@ -384,7 +384,7 @@ namespace {
                     const double capturedFps =
                         static_cast<double>(currentCaptureCount - lastCaptureCount) / reportElapsed;
                     std::cerr << "captured_fps=" << std::fixed << std::setprecision(2)
-                        << capturedFps << "\\n";
+                        << capturedFps << "\n";
                     std::cerr.flush();
                     lastCaptureCount = currentCaptureCount;
                     lastCaptureReport = reportNow;
