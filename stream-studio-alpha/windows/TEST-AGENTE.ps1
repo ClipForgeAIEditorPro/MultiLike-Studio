@@ -38,7 +38,10 @@ try {
         'if ($process) {',
         'Stop-SourceWorkerProcess -Process $process',
         '$Process.Dispose()',
-        '$Process.WaitForExit(4000)'
+        '$Process.WaitForExit(4000)',
+        "'stalled'",
+        "'starting'",
+        'startupAgeSeconds -le 8'
     )) {
         if (-not $agentSource.Contains($requiredText)) {
             throw "The local agent is missing worker lifecycle protection: $requiredText"
