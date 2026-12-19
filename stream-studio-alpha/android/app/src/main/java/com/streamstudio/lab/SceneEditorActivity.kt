@@ -552,6 +552,11 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_PREVIEW_HEIGHT, height.coerceAtLeast(1))
         }
 
+        // The broadcast service opens its own RTSP decoders for the GL compositor.
+        // Release editor-only preview decoders before starting it so the phone does not
+        // decode every video source twice during encoder startup.
+        releaseEditorPreviewDecoders()
+
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -680,6 +685,19 @@ class SceneEditorActivity : Activity() {
         }
         runCatching { startService(intent) }
         outputPreviewAttachRequested = false
+    }
+
+    private fun releaseEditorPreviewDecoders() {
+        layers.forEach { layer ->
+            layer.playerView.player = null
+            layer.player?.let { player ->
+                runCatching { player.stop() }
+                runCatching { player.release() }
+            }
+            layer.player = null
+            layer.frame.removeView(layer.playerView)
+            layer.stateLabel.text = "Composición del directo"
+        }
     }
 
     private fun showComposedOutputPreview() {
