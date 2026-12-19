@@ -186,3 +186,10 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Cada nueva sesión comienza con un archivo de registro vacío. El historial está limitado a una sesión y no crece indefinidamente.
 - Las pruebas verifican límite de muestras, comienzo limpio de nueva sesión y respuesta cuando no hay una sesión registrada.
 - La recomendación de rendimiento indica explícitamente cuando no hay emisión activa, en lugar de declarar la carga estable sin salidas.
+
+
+## Estado de fuente detenida por falta de medios — 2026-12-19
+- Corregido un caso de control: un worker Windows que seguía vivo pero dejaba de producir métricas pasaba a informarse como `starting` indefinidamente. Android lo mostraba como detenido y ofrecía iniciar otra vez; el agente rechazaba ese segundo inicio porque el proceso anterior seguía abierto.
+- El agente ahora distingue `active` (salida reciente), `starting` (ventana inicial de hasta 8 segundos), `stalled` (proceso vivo sin salida reciente tras la ventana inicial) y `failed` (proceso terminado).
+- Android mantiene el botón **Detener fuente** para estados `starting` y `stalled`, muestra una advertencia de falta de señal y no habilita el editor de escena con una fuente degradada. Así se puede liberar el worker sin intentar iniciar un duplicado.
+- Validación automatizada: el workflow Windows debe confirmar sintaxis PowerShell, integración del agente y compilación de helpers nativos. Esta modificación no demuestra captura real ni reconexión física; queda pendiente prueba con ventana/juego real y caída inducida de FFmpeg/WGC.
