@@ -182,7 +182,31 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             if (Test-Path -LiteralPath $stdout) {
                 $progressLines = @(Get-Content -LiteralPath $stdout -Tail 80 -ErrorAction SilentlyContinue)
                 if ([string]$source.mediaType -eq 'video') {
-                    $ready = [bool]($progressLines | Where-Object { $_ -match '^\\s*frame=[1-9][0-9]*
+                    $ready = [bool]($progressLines | Where-Object { $_ -match '^frame=[1-9][0-9]*$' } | Select-Object -First 1)
+                }
+                else {
+                    $ready = [bool]($progressLines | Where-Object { $_ -match '^progress=continue$' } | Select-Object -First 1)
+                }
+            }
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 200
+        }
+
+        $process.Refresh()
+        if ($process.HasExited) {
+            $exitCode = $process.ExitCode
+            $diagnostic = if (Test-Path -LiteralPath $stderr) {
+                (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' '
+            } else { '' }
+            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La captura terminó antes de generar medios. Revisa ' + [IO.Path]::GetFileName($stderr) + '. ' + $diagnostic; exitCode = $exitCode; log = [IO.Path]::GetFileName($stderr) } }
+        }
+        if (-not $ready) {
+            Stop-SourceWorkerProcess -Process $process
+            $diagnostic = if (Test-Path -LiteralPath $stderr) {
+                (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' '
+            } else { '' }
+            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La fuente no entregó fotogramas o audio en 7 segundos. Comprueba que la ventana no esté minimizada y que el juego esté en modo ventana sin bordes. ' + $diagnostic; log = [IO.Path]::GetFileName($stderr) } }
+        }
         $activeStreams[$SourceId] = [pscustomobject]@{
             SourceId = $SourceId
             Kind = [string]$source.kind
