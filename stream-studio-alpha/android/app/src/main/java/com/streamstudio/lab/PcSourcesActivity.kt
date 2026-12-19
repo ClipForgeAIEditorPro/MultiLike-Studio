@@ -478,7 +478,7 @@ class PcSourcesActivity : Activity() {
                         setPadding(0, dp(6), 0, 0)
                     }
                     progressViews[source.id] = progressLabel
-                    updateProgressLabel(progressLabel, stream)
+                    stream?.let { updateProgressLabel(progressLabel, it) }
                     card.addView(progressLabel)
                 }
 
