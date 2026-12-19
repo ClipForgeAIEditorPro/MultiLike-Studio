@@ -1,6 +1,6 @@
-# MultiLike Studio — laboratorio 0.8
+# MultiLike Studio — laboratorio 0.10
 
-El flujo principal del producto es **Laptop → Celular → Plataforma**: Windows aporta por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; Android actúa como director, compone la escena y genera la emisión final. La cámara del teléfono queda como modo opcional, no como requisito. El laboratorio actual aún no tiene emparejamiento remoto, captura independiente de varias fuentes ni compositor de escenas: conserva una recepción RTSP de una sola señal por USB y un modo de emisión RTMP autónomo desde Android. El emisor Android 0.8 selecciona automáticamente el primer perfil que prepara (720p30 → 540p30 → 480p30 → 360p30), con reconexión RTMP acotada a cinco intentos. En Android 10+ el modo de pantalla intenta mezclar micrófono y audio interno de aplicaciones que permitan AudioPlaybackCapture. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+El flujo principal del producto es **Laptop → Celular → Plataforma**: Windows aporta por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; Android actúa como director, compone la escena y genera la emisión final. La cámara del teléfono queda como modo opcional, no como requisito. El laboratorio 0.10 ya enumera fuentes Windows, permite iniciar/detener capturas individuales desde Android y publica cada fuente por una ruta RTSP independiente a través de USB ADB. Todavía no incluye previsualización multicapa ni compositor final en Android; el modo RTMP desde cámara/pantalla del teléfono sigue siendo autónomo y secundario. El emisor Android 0.8 selecciona automáticamente el primer perfil que prepara (720p30 → 540p30 → 480p30 → 360p30), con reconexión RTMP acotada a cinco intentos. En Android 10+ el modo de pantalla intenta mezclar micrófono y audio interno de aplicaciones que permitan AudioPlaybackCapture. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Flujo de producto objetivo
 
@@ -13,7 +13,17 @@ La especificación técnica y el orden de construcción están en ARQUITECTURA-P
 
 ## Catálogo local de fuentes Windows
 
-Ejecuta windows/FUENTES.ps1 para obtener un JSON con ventanas activas, cámaras y micrófonos DirectShow y, cuando el helper WASAPI está instalado, el audio de salida del sistema. El catálogo asigna IDs deterministas y no inicia capturas ni abre puertos. Esto es el inventario inicial para el futuro control desde Android; todavía no es un agente remoto ni un selector de escenas. Las pruebas del parser se ejecutan mediante windows/TEST-FUENTES.ps1 y el workflow Core Windows.
+El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófonos DirectShow y, si está instalado el helper, el audio de salida WASAPI. El agente windows/AGENTE-LOCAL.ps1 queda ligado a 127.0.0.1 y expone el catálogo, estado e inicio/parada por fuente; Android lo alcanza únicamente por el túnel USB ADB. Cada captura se publica a rtsp://127.0.0.1:8554/src-... con su propio identificador. El parser y el agente tienen pruebas automáticas en el workflow Core Windows.
+
+
+## Control de fuentes desde el celular (0.10.0-lab)
+
+1. Coloca `ffmpeg.exe` y `mediamtx.exe` en `windows/tools/` o asegúrate de que estén en PATH. El FFmpeg debe incluir DirectShow, GDI grab y `h264_qsv`. Para audio del sistema copia el artefacto `multilike-audio.exe` del workflow Core Windows en la misma carpeta. ADB/platform-tools también debe estar disponible.
+2. Instala el APK 0.10.0-lab, conecta el Motorola por USB, activa Depuración USB y autoriza la laptop.
+3. Ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. Se inicia MediaMTX y el agente local; se crean túneles ADB para RTSP/RTMP y el control de fuentes. No se abre ningún puerto del router ni de la red Wi-Fi.
+4. En el teléfono entra en **Fuentes de mi laptop**, pulsa **Actualizar fuentes y estados** y activa por separado el juego/ventana, la webcam, el micrófono o el audio del sistema.
+5. Cada fuente tiene un flujo independiente: ventana/juego y webcam se codifican con Intel Quick Sync H.264; micrófono y WASAPI se convierten a AAC. La captura de ventana usa GDI como ruta provisional y puede no servir para juegos en pantalla completa exclusiva; prueba primero ventana o pantalla sin bordes.
+6. El teléfono muestra el estado y la dirección RTSP de cada flujo. **Esta iteración todavía no reproduce esas señales en un lienzo multicapa ni las transmite como una escena final**: esa es la siguiente parte del motor Android. Detén las fuentes individualmente al terminar. Ctrl+C en Windows cierra el agente, MediaMTX y los túneles USB.
 
 ## Prueba de extremo a extremo por USB
 
@@ -37,7 +47,7 @@ Ejecuta windows/FUENTES.ps1 para obtener un JSON con ventanas activas, cámaras 
 
 Prueba local sin publicar: conecta el teléfono por USB con depuración autorizada y ejecuta windows/INICIAR-SERVIDOR-LOCAL.cmd. Este arranca MediaMTX sin lanzar captura de escritorio y crea los túneles ADB necesarios. En el estudio Android usa servidor rtmp://127.0.0.1:1935/live y clave test. El flujo queda en el path live/test; puedes abrir rtsp://127.0.0.1:8554/live/test en VLC en la PC para comprobar la recepción. Ambos listeners de MediaMTX quedan enlazados solo a 127.0.0.1, no a la red local ni a Internet. Cierra la ventana del servidor con Ctrl+C para detenerlo y quitar los túneles.
 
-Este modo autónomo es una base de transporte, no el producto final. Los controles independientes de volumen de juego/micrófono, protección persistente de claves con Android Keystore, escenas, lienzos horizontal/vertical y destinos simultáneos quedan para iteraciones posteriores.
+Este modo autónomo es una base secundaria, no el producto principal laptop → celular. La vista previa y composición multicapa de las fuentes de Windows, los controles independientes de volumen, la protección persistente de claves con Android Keystore, Dual Canvas y destinos simultáneos siguen pendientes.
 
 ## Diagnóstico
 
