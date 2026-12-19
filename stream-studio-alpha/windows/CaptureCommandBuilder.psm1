@@ -1,0 +1,72 @@
+Set-StrictMode -Version 2.0
+
+function New-MultiLikeSourceStreamPath {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)][string]$SourceId)
+
+    if ($SourceId -notmatch '^src-[0-9a-f]{20}$') {
+        throw 'Invalid source identifier.'
+    }
+    return $SourceId
+}
+
+function New-MultiLikeCaptureArguments {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Source,
+        [Parameter(Mandatory=$true)][string]$RtspUrl,
+        [ValidateRange(10,60)][int]$Fps = 30,
+        [ValidateRange(360,1080)][int]$Height = 720,
+        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+    )
+
+    if ($RtspUrl -notmatch '^rtsp://127\.0\.0\.1:8554/src-[0-9a-f]{20}$') {
+        throw 'The capture output must use the local RTSP source path.'
+    }
+
+    $arguments = New-Object 'System.Collections.Generic.List[string]'
+    $arguments.AddRange([string[]]@('-hide_banner','-loglevel','warning'))
+
+    switch ([string]$Source.kind) {
+        'window' {
+            $title = [string]$Source.displayName
+            if ([string]::IsNullOrWhiteSpace($title)) { throw 'The window source has no title.' }
+            $arguments.AddRange([string[]]@('-f','gdigrab','-framerate',"$Fps",'-draw_mouse','1','-i',"title=$title"))
+            $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
+            $bitrate = "$VideoBitrateKbps" + "k"
+            $arguments.AddRange([string[]]@(
+                '-vf',$filter,'-c:v','h264_qsv','-preset','veryfast',
+                '-b:v',$bitrate,'-maxrate',$bitrate,'-bufsize',$bitrate,
+                '-g',"$($Fps * 2)",'-bf','0'
+            ))
+        }
+        'camera' {
+            $device = [string]$Source.deviceName
+            if ([string]::IsNullOrWhiteSpace($device)) { throw 'The camera source has no device name.' }
+            $arguments.AddRange([string[]]@('-f','dshow','-framerate',"$Fps",'-i',"video=$device"))
+            $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
+            $bitrate = "$VideoBitrateKbps" + "k"
+            $arguments.AddRange([string[]]@(
+                '-vf',$filter,'-c:v','h264_qsv','-preset','veryfast',
+                '-b:v',$bitrate,'-maxrate',$bitrate,'-bufsize',$bitrate,
+                '-g',"$($Fps * 2)",'-bf','0'
+            ))
+        }
+        'microphone' {
+            $device = [string]$Source.deviceName
+            if ([string]::IsNullOrWhiteSpace($device)) { throw 'The microphone source has no device name.' }
+            $arguments.AddRange([string[]]@('-f','dshow','-i',"audio=$device",'-vn','-ar','48000','-ac','2','-c:a','aac','-b:a','128k'))
+        }
+        'system_audio' {
+            $arguments.AddRange([string[]]@('-thread_queue_size','512','-f','s16le','-ar','48000','-ac','2','-i','pipe:0','-vn','-c:a','aac','-ar','48000','-ac','2','-b:a','128k'))
+        }
+        default {
+            throw "Unsupported source kind: $($Source.kind)"
+        }
+    }
+
+    $arguments.AddRange([string[]]@('-f','rtsp','-rtsp_transport','tcp',$RtspUrl))
+    return $arguments.ToArray()
+}
+
+Export-ModuleMember -Function New-MultiLikeSourceStreamPath, New-MultiLikeCaptureArguments
