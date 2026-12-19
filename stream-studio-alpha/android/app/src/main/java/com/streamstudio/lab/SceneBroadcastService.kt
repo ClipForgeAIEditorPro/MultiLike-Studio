@@ -156,8 +156,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
         // Keep destination validation independent from the encoder implementation.
         // The endpoint can contain a private stream key; never include it in logs/status.
         val destinations = parseBroadcastDestinations(destinationsJson, endpoint)
-        BroadcastDestinationPolicy.validate(destinations)
-        val useMultiDestination = destinations.size > 1
+        val outputGroup = SceneOutputRoutingPolicy.requireCurrentServiceGroup(destinations)
+        val useMultiDestination = outputGroup.destinations.size > 1
         stopPipelineOnly()
 
         val request = parseSceneRequest(configJson)
@@ -168,7 +168,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         multiLiveCount = 0
 
         var selectedProfile: RtmpVideoProfile? = null
-        for (profile in RtmpVideoProfilePolicy.candidates()) {
+        for (profile in RtmpVideoProfilePolicy.candidates(outputGroup.profile)) {
             val source = PcmMixAudioSource()
             if (useMultiDestination) {
                 val adapter = RootEncoderMultiDestinationAdapter(
@@ -376,7 +376,11 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 id = item.getString("id"),
                 displayName = item.getString("displayName"),
                 endpoint = item.getString("endpoint"),
-                outputGroupId = item.optString("outputGroupId", "program-main")
+                outputGroupId = item.optString("outputGroupId", "program-main"),
+                canvasProfileId = item.optString(
+                    "canvasProfileId",
+                    SceneCanvasProfile.LANDSCAPE_16_9.id
+                )
             )
         }
     }

@@ -38,3 +38,37 @@ class RtmpVideoProfilePolicyTest {
         })
     }
 }
+
+
+class PortraitRtmpVideoProfilePolicyTest {
+    @Test
+    fun portraitProfilesUseVerticalDimensionsAndDescendByPixelCount() {
+        val profiles = RtmpVideoProfilePolicy.candidates(SceneCanvasProfile.PORTRAIT_9_16)
+        assertEquals(720, profiles.first().width)
+        assertEquals(1280, profiles.first().height)
+        assertTrue(profiles.all { it.height > it.width })
+        assertTrue(profiles.zipWithNext().all { (first, second) ->
+            first.pixels > second.pixels
+        })
+    }
+
+    @Test
+    fun portraitProfilesKeepEvenDimensionsAndLowerBitrateOnFallback() {
+        val profiles = RtmpVideoProfilePolicy.candidates(SceneCanvasProfile.PORTRAIT_9_16)
+        profiles.forEach {
+            assertEquals(0, it.width % 2)
+            assertEquals(0, it.height % 2)
+        }
+        assertTrue(profiles.zipWithNext().all { (first, second) ->
+            first.videoBitrate > second.videoBitrate
+        })
+    }
+
+    @Test
+    fun landscapeCandidatesRemainBackwardCompatible() {
+        assertEquals(
+            RtmpVideoProfilePolicy.candidates(SceneCanvasProfile.LANDSCAPE_16_9),
+            RtmpVideoProfilePolicy.candidates()
+        )
+    }
+}

@@ -10,7 +10,8 @@ internal data class BroadcastDestination(
     val id: String,
     val displayName: String,
     val endpoint: String,
-    val outputGroupId: String = "program-main"
+    val outputGroupId: String = "program-main",
+    val canvasProfileId: String = SceneCanvasProfile.LANDSCAPE_16_9.id
 )
 
 internal enum class DestinationState {
@@ -52,6 +53,7 @@ internal object BroadcastDestinationPolicy {
             require(destination.outputGroupId.isNotBlank() && destination.outputGroupId.length <= 48) {
                 "Invalid output group."
             }
+            SceneCanvasProfile.fromId(destination.canvasProfileId)
             require(isValidRtmpEndpoint(destination.endpoint)) { "Invalid RTMP destination." }
             require(endpoints.add(destination.endpoint)) { "Duplicate RTMP destination." }
         }

@@ -10,8 +10,9 @@ class BroadcastDestinationPolicyTest {
     private fun destination(
         id: String = "youtube",
         endpoint: String = "rtmps://a.rtmp.youtube.com/live2/secret-key",
-        group: String = "horizontal"
-    ) = BroadcastDestination(id, id.replaceFirstChar { it.uppercase() }, endpoint, group)
+        group: String = "horizontal",
+        canvas: SceneCanvasProfile = SceneCanvasProfile.LANDSCAPE_16_9
+    ) = BroadcastDestination(id, id.replaceFirstChar { it.uppercase() }, endpoint, group, canvas.id)
 
     @Test
     fun acceptsSecureAndStandardRtmpEndpoints() {
@@ -67,10 +68,84 @@ class BroadcastDestinationPolicyTest {
     }
 
     @Test
+    fun rejectsUnsupportedCanvasProfileIdentifiers() {
+        assertThrows(IllegalArgumentException::class.java) {
+            BroadcastDestinationPolicy.validate(
+                listOf(destination().copy(canvasProfileId = "square-1x1"))
+            )
+        }
+    }
+
+    @Test
     fun retryEligibilityIsTrackedPerDestinationState() {
         assertTrue(BroadcastDestinationPolicy.canRetry(DestinationStatus("yt", DestinationState.FAILED)))
         assertTrue(BroadcastDestinationPolicy.canRetry(DestinationStatus("yt", DestinationState.RETRYING)))
         assertFalse(BroadcastDestinationPolicy.canRetry(DestinationStatus("yt", DestinationState.LIVE)))
         assertFalse(BroadcastDestinationPolicy.canRetry(DestinationStatus("yt", DestinationState.STOPPED)))
+    }
+}
+
+
+class SceneOutputRoutingPolicyTest {
+    private fun destination(
+        id: String,
+        profile: SceneCanvasProfile,
+        group: String = "program-${profile.id}"
+    ) = BroadcastDestination(
+        id = id,
+        displayName = id,
+        endpoint = "rtmp://${id}.example.com/live/key",
+        outputGroupId = group,
+        canvasProfileId = profile.id
+    )
+
+    @Test
+    fun partitionsDestinationsByCanvasProfile() {
+        val destinations = listOf(
+            destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9),
+            destination("twitch", SceneCanvasProfile.LANDSCAPE_16_9),
+            destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16)
+        )
+
+        val groups = SceneOutputRoutingPolicy.groupDestinations(destinations)
+
+        assertEquals(2, groups.size)
+        assertEquals(SceneCanvasProfile.LANDSCAPE_16_9, groups[0].profile)
+        assertEquals(listOf("youtube", "twitch"), groups[0].destinations.map { it.id })
+        assertEquals(SceneCanvasProfile.PORTRAIT_9_16, groups[1].profile)
+        assertEquals(listOf("tiktok"), groups[1].destinations.map { it.id })
+    }
+
+    @Test
+    fun rejectsMultipleEncoderGroupsForOneCanvasProfile() {
+        val destinations = listOf(
+            destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9, "landscape-a"),
+            destination("twitch", SceneCanvasProfile.LANDSCAPE_16_9, "landscape-b")
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            SceneOutputRoutingPolicy.groupDestinations(destinations)
+        }
+    }
+
+    @Test
+    fun currentServiceAcceptsOnlyOneLandscapeComposition() {
+        val horizontal = listOf(
+            destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9),
+            destination("twitch", SceneCanvasProfile.LANDSCAPE_16_9)
+        )
+        assertEquals(
+            SceneCanvasProfile.LANDSCAPE_16_9,
+            SceneOutputRoutingPolicy.requireCurrentServiceGroup(horizontal).profile
+        )
+
+        val mixed = horizontal + destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16)
+        assertThrows(IllegalArgumentException::class.java) {
+            SceneOutputRoutingPolicy.requireCurrentServiceGroup(mixed)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SceneOutputRoutingPolicy.requireCurrentServiceGroup(
+                listOf(destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16))
+            )
+        }
     }
 }
