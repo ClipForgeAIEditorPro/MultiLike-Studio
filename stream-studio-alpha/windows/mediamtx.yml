@@ -1,13 +1,14 @@
 # Local USB lab: no network-facing listener. Do not expose it to the Internet.
 logLevel: info
-rtsp: yes
+logDestinations: [stdout]
+rtsp: true
 rtspAddress: 127.0.0.1:8554
 rtspTransports: [tcp]
-rtmp: yes
+rtmp: true
 rtmpAddress: 127.0.0.1:1935
-hls: no
-webrtc: no
-srt: no
+hls: false
+webrtc: false
+srt: false
 paths:
   pc:
     source: publisher
