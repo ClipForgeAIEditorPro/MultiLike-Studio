@@ -41,16 +41,46 @@ try {
     $powershell = Join-Path $PSHOME 'powershell.exe'
     $quote = [char]34
     $agentArgs = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port 8766 -WindowCaptureBackend $WindowCaptureBackend"
-    $agent = Start-Process -FilePath $powershell -ArgumentList $agentArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $agentLog -RedirectStandardError $agentErrorLog
+    # Reuse a healthy agent left running by an earlier launch instead of
+    # trying to bind the same loopback port a second time.
+    $agent = $null
+    $agentOwned = $false
     $health = $null
-    $agentDeadline = (Get-Date).AddSeconds(35)
-    while ((Get-Date) -lt $agentDeadline -and -not $health) {
-        if ($agent.HasExited) { throw 'El agente local no pudo arrancar. Consulta logs\agent-error.log.' }
-        try {
-            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/v1/health' -TimeoutSec 2
+    try {
+        $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/v1/health' -TimeoutSec 2
+    }
+    catch {
+        $health = $null
+    }
+
+    if ($health -and $health.ok -and $health.agent -eq 'multilike-windows') {
+        if ($health.windowCaptureBackend -ne $WindowCaptureBackend) {
+            throw 'Ya hay un agente MultiLike activo en el puerto 8766 con otro método de captura. Cierra la ventana anterior del servidor local y vuelve a iniciar.'
         }
-        catch {
-            Start-Sleep -Milliseconds 200
+        $listenerConnection = Get-NetTCPConnection -LocalPort 8766 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($listenerConnection) {
+            $agent = Get-Process -Id $listenerConnection.OwningProcess -ErrorAction SilentlyContinue
+        }
+        Write-Host 'Agente local existente detectado; se reutilizará.'
+    }
+    else {
+        $portOwner = Get-NetTCPConnection -LocalPort 8766 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($portOwner) {
+            throw "El puerto 8766 ya está ocupado por otro programa (PID $($portOwner.OwningProcess)). Cierra ese programa antes de iniciar MultiLike."
+        }
+
+        $agent = Start-Process -FilePath $powershell -ArgumentList $agentArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $agentLog -RedirectStandardError $agentErrorLog
+        $agentOwned = $true
+        $health = $null
+        $agentDeadline = (Get-Date).AddSeconds(35)
+        while ((Get-Date) -lt $agentDeadline -and -not $health) {
+            if ($agent.HasExited) { throw 'El agente local no pudo arrancar. Consulta logs\agent-error.log.' }
+            try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/v1/health' -TimeoutSec 2
+            }
+            catch {
+                Start-Sleep -Milliseconds 200
+            }
         }
     }
     if (-not $health -or -not $health.ok) { throw 'El agente local no respondió dentro del límite de 35 segundos.' }
@@ -83,6 +113,6 @@ try {
 }
 finally {
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
-    if ($agent -and -not $agent.HasExited) { Stop-Process -Id $agent.Id -Force -ErrorAction SilentlyContinue }
+    if ($agentOwned -and $agent -and -not $agent.HasExited) { Stop-Process -Id $agent.Id -Force -ErrorAction SilentlyContinue }
     foreach ($port in $ports) { & $adb reverse --remove "tcp:$port" | Out-Null }
 }
