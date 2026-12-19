@@ -11,10 +11,12 @@ $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force -ErrorAction Stop
 Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
 
-# Call through the module namespace so the capture function is resolved from the
-# exact module loaded beside this script, not from an unrelated/global scope.
-if (-not (Get-Command -Name 'CaptureCommandBuilder\New-MultiLikeCaptureArguments' -ErrorAction SilentlyContinue)) {
-    throw ("No se pudo cargar la función New-MultiLikeCaptureArguments desde: " + (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'))
+# Verify the exported function by its command name and owning module.
+# Get-Command does not consistently resolve the Module\Function-qualified form
+# used for invocation, so checking that qualified string can reject a valid import.
+$builderCommand = Get-Command -Name 'New-MultiLikeCaptureArguments' -Module 'CaptureCommandBuilder' -ErrorAction SilentlyContinue
+if (-not $builderCommand) {
+    throw ("El módulo se importó, pero no exportó New-MultiLikeCaptureArguments: " + (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'))
 }
 
 function Find-LocalTool([string]$Name) {
