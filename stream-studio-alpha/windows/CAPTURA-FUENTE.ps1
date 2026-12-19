@@ -31,7 +31,8 @@ $catalog = $catalogText | ConvertFrom-Json -ErrorAction Stop
 $source = @($catalog.sources | Where-Object { $_.id -eq $SourceId }) | Select-Object -First 1
 if (-not $source) { throw 'The source is no longer available. Refresh the catalog.' }
 
-$rtspUrl = 'rtsp://127.0.0.1:8554/' + (New-MultiLikeSourceStreamPath -SourceId $SourceId)
+ # SourceId is already validated by the mandatory parameter pattern above.
+$rtspUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
 $ffmpegArguments = @(New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
 
 if ($source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') {
