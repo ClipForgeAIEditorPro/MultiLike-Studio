@@ -68,26 +68,35 @@ jobs:
           path: build/wgc/Release/multilike-capture-wgc.exe
           if-no-files-found: error
       - name: Publish public Windows runtime assets for installer
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: studio-core-windows-latest
-          target_commitish: ${{ github.sha }}
-          name: MultiLike Studio Windows runtime (studio/core-engine)
-          prerelease: true
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            build/audio/Release/multilike-audio.exe
-            build/wgc/Release/multilike-capture-wgc.exe
-            stream-studio-alpha/windows/SETUP.ps1
-            stream-studio-alpha/windows/server-only.ps1
-            stream-studio-alpha/windows/mediamtx.yml
-            stream-studio-alpha/windows/AGENTE-LOCAL.ps1
-            stream-studio-alpha/windows/INICIAR-SERVIDOR-LOCAL.cmd
-            stream-studio-alpha/windows/CAPTURA-FUENTE.ps1
-            stream-studio-alpha/windows/CaptureCommandBuilder.psm1
-            stream-studio-alpha/windows/CaptureProgress.psm1
-            stream-studio-alpha/windows/CaptureWgcPipeline.psm1
-            stream-studio-alpha/windows/SourceCatalog.psm1
-            stream-studio-alpha/windows/VideoEncoderCapability.psm1
-          token: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = 'studio-core-windows-latest'
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title 'MultiLike Studio Windows runtime (studio/core-engine)' --notes 'Automatically published Windows runtime for studio/core-engine.' --prerelease
+            if ($LASTEXITCODE -ne 0) { throw 'Could not create the Windows runtime release.' }
+          }
+          gh release edit $tag --repo $env:GITHUB_REPOSITORY --title 'MultiLike Studio Windows runtime (studio/core-engine)' --prerelease
+          if ($LASTEXITCODE -ne 0) { throw 'Could not update the Windows runtime release metadata.' }
+          $assets = @(
+            'build/audio/Release/multilike-audio.exe',
+            'build/wgc/Release/multilike-capture-wgc.exe',
+            'stream-studio-alpha/windows/SETUP.ps1',
+            'stream-studio-alpha/windows/server-only.ps1',
+            'stream-studio-alpha/windows/mediamtx.yml',
+            'stream-studio-alpha/windows/AGENTE-LOCAL.ps1',
+            'stream-studio-alpha/windows/INICIAR-SERVIDOR-LOCAL.cmd',
+            'stream-studio-alpha/windows/CAPTURA-FUENTE.ps1',
+            'stream-studio-alpha/windows/CaptureCommandBuilder.psm1',
+            'stream-studio-alpha/windows/CaptureProgress.psm1',
+            'stream-studio-alpha/windows/CaptureWgcPipeline.psm1',
+            'stream-studio-alpha/windows/SourceCatalog.psm1',
+            'stream-studio-alpha/windows/VideoEncoderCapability.psm1'
+          )
+          foreach ($asset in $assets) {
+            if (-not (Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" }
+          }
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber @assets
+          if ($LASTEXITCODE -ne 0) { throw 'Windows runtime asset upload failed.' }
