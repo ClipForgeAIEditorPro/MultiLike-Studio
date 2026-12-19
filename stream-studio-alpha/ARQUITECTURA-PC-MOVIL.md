@@ -23,7 +23,7 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 
 - En esta iteración consulta la laptop por USB ADB reverse; la detección y emparejamiento Wi-Fi autenticado todavía no están implementados.
 - Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema.
-- La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado y URL RTSP. La decodificación simultánea de esos flujos y el compositor EGL/OpenGL ES aún no están conectados a esa pantalla.
+- La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado/URL RTSP. SceneEditorActivity decodifica hasta dos streams de vídeo simultáneos con Media3 RTSP sobre TCP; muestra juego/ventana como fondo y webcam como PiP, permite arrastrar, cambiar tamaño con pellizco y traer al frente, y guarda el layout local en el teléfono. El audio se lista aparte sin mezclarse.
 - Permite ordenar capas, mover, escalar, recortar, ajustar visibilidad y volumen de cada fuente, y preparar cambios antes de aplicarlos al directo.
 - Mezcla audio por fuente, mantiene sincronía A/V y codifica una salida final. Inicialmente una salida RTMP real; multistream y Dual Canvas vendrán después de validar el motor base.
 
@@ -58,16 +58,17 @@ Las ventanas usan identidad de sesión (proceso + handle), por lo que el ID pued
 
 Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente de control limitado a 127.0.0.1 y USB ADB; endpoints para estado e inicio/parada; workers de captura separados; publishers RTSP independientes y pruebas de CI para el parser, API y construcción de comandos. Android presenta el catálogo y controla cada worker de forma individual.
 
-Pendiente: validar cámaras y audio reales en laptop; comprobar conexión/decodificación RTSP real en Motorola; previsualización simultánea; lienzo multicapa y transformaciones; mezcla independiente de audio; compositor EGL/OpenGL ES conectado al encoder RootEncoder; salida RTMP de esa escena. La ruta de juego usa GDI provisional y debe migrar a Windows Graphics Capture/D3D11 después de medir.
+Pendiente: validar físicamente cámaras/audio en laptop y preview RTSP en Motorola; conectar el compositor de capas al input de encoder RootEncoder; añadir mezcla independiente de micrófono y audio de sistema; salida RTMP de la escena compuesta; persistencia/edición avanzada (recorte, bloqueo, deshacer/rehacer). La vista previa usa Media3 PlayerView y no es aún el compositor que alimenta el encoder. La ruta de juego usa GDI provisional y debe migrar a Windows Graphics Capture/D3D11 después de medir.
 
 ## Orden de implementación
 
 1. Validar físicamente los publishers independientes y la conexión RTSP por USB en el Motorola.
-2. Crear previsualizaciones independientes en Android y estado fiable de señal/latencia.
-3. Construir el lienzo de escenas: orden, posición, tamaño, recorte, visibilidad y persistencia.
-4. Componer vídeo y mezclar audio por fuente en EGL/OpenGL ES, con superficies entregadas al encoder Android.
-5. Transmitir la escena final por RTMP desde el celular y validar sincronía/temperatura.
-6. Reemplazar GDI por Windows Graphics Capture/D3D11 y medir el uso de CPU/GPU/QSV.
-7. Dual Canvas y multistream una vez validada una emisión móvil completa.
+2. Validar la previsualización RTSP por USB y medir decodificación, FPS, latencia y temperatura del Motorola.
+3. Crear un compositor de vídeo de varias superficies y conectarlo al encoder RootEncoder sin capturar la interfaz de controles.
+4. Mezclar micrófono + audio del sistema de la laptop con control de volumen individual y sincronía A/V.
+5. Transmitir esa escena compuesta por RTMP desde el celular y validar reconexión/temperatura.
+6. Añadir recorte, bloqueo, orden persistente y edición sin pérdida de layout.
+7. Reemplazar GDI por Windows Graphics Capture/D3D11 y medir CPU/GPU/QSV.
+8. Dual Canvas y multistream una vez validada una emisión móvil completa.
 
 No declarar un bloque terminado solo porque compile: cada bloque requiere pruebas de integración y medición en hardware real.
