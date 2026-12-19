@@ -438,7 +438,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     }
 
     private fun addVideoInput(
-        current: RtmpStream,
+        current: StreamBase,
         input: VideoInput,
         outputWidth: Int,
         outputHeight: Int
