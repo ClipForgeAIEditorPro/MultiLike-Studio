@@ -71,3 +71,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Windows Core CI 50438901464, commit e1fa636, pasó validación de sintaxis, pruebas de catálogo DirectShow, integración HTTP del agente, pruebas de construcción de comandos RTSP independientes y compilación del helper WASAPI x64.
 - No se ha validado captura real de ventana/cámara/micrófono, QSV, WASAPI, recepción RTSP en Motorola ni carga sostenida. El agente confirma que el proceso worker sigue vivo, no que el flujo esté decodificándose correctamente en Android.
 - La previsualización simultánea, el compositor de capas EGL/OpenGL ES, mezcla de audio en Android, salida RTMP de la escena y controles de volumen siguen pendientes. No confundir el RTMP autónomo desde Android con el flujo principal laptop → celular.
+
+
+## 0.11.0-lab — previsualización y distribución de capas Android
+- Añadido SceneEditorActivity con Media3 RTSP por TCP para hasta dos fuentes de vídeo activas desde laptop.
+- La ventana/juego se usa como fondo inicial y la webcam como PiP; capas arrastrables, cambio de tamaño con pellizco, toque para traer al frente y persistencia local de posición/tamaño/orden.
+- El audio activo (micrófono y sistema) se enumera aparte. No hay mezcla de estas pistas ni salida RTMP del lienzo en esta iteración.
+- SceneLayoutPolicy y tests cubren valores por defecto y límites del lienzo. El build Android 0.11 se encuentra pendiente de aprobación al último cambio.
+- Dependencias Maven incluyen un espejo de Maven Central en Google Cloud Storage como origen adicional, con Maven Central oficial como fallback, para reducir fallos HTTP 429 observados en CI.
+- Pendiente: build Android 0.11, validar preview RTSP real por USB y medir decodificación/temperatura en Motorola. La compilación CI tampoco sustituye la prueba en hardware.
