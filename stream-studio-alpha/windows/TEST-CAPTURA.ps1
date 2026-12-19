@@ -69,6 +69,11 @@ foreach ($required in @(
     'std::find_if',
     'TryCreateVideoProcessorPipeline',
     'VideoProcessorBlt',
+    'VideoProcessorSetStreamSourceRect',
+    'VideoProcessorSetStreamDestRect',
+    'VideoProcessorSetOutputTargetRect',
+    'CreateVideoProcessorInputView',
+    'CreateVideoProcessorOutputView',
     '--out-width',
     '--out-height'
 )) {
