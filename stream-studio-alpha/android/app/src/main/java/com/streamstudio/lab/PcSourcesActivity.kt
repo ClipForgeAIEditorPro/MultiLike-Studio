@@ -91,7 +91,7 @@ class PcSourcesActivity : Activity() {
         ))
 
         root.addView(label(
-            "Cada fuente publica su propio flujo RTSP por USB. La vista previa multicapa, el orden de capas y la mezcla final se conectarán al compositor del estudio en la siguiente etapa.",
+            "Activa las fuentes por separado y pulsa Abrir escena para ver juego y webcam como capas. El mezclador de audio y la salida RTMP de la escena se conectarán al motor final en la siguiente etapa.",
             12f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(12), 0, 0) })
