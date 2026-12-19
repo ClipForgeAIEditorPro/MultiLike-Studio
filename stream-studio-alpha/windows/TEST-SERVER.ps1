@@ -8,7 +8,10 @@ $workflow = Get-Content -LiteralPath $workflowPath -Raw
 
 foreach ($required in @(
     '--validate-conf=',
-    'Get-NetTCPConnection -LocalPort $port -State Listen',
+    'Get-NetTCPConnection -LocalPort 8554 -State Listen',
+    'Get-NetTCPConnection -LocalPort 1935 -State Listen',
+    'LocalAddress -ne ''127.0.0.1''',
+    'sameConfig',
     'server-validate.log',
     'server-validate-error.log',
     'server.log',
