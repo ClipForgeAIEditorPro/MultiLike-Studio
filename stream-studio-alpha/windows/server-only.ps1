@@ -11,7 +11,12 @@ function Find-Tool([string]$name) {
 $adb = Find-Tool 'adb'
 $mtx = Find-Tool 'mediamtx'
 if ($WindowCaptureBackend -eq 'wgc') {
-    $null = Find-Tool 'multilike-capture-wgc'
+    try {
+        $null = Find-Tool 'multilike-capture-wgc'
+    }
+    catch {
+        throw 'Falta el capturador experimental WGC. Haz doble clic en PREPARAR-WGC.cmd y vuelve a iniciar el servidor.'
+    }
 }
 $logs = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null

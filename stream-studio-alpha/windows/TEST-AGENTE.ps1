@@ -81,6 +81,31 @@ try {
         throw 'The local agent must report the optional WGC mode when explicitly selected.'
     }
 
+    $wgcInstallerPath = Join-Path $PSScriptRoot 'PREPARAR-WGC.ps1'
+    $wgcLauncherPath = Join-Path $PSScriptRoot 'PREPARAR-WGC.cmd'
+    if (-not (Test-Path -LiteralPath $wgcInstallerPath) -or
+        -not (Test-Path -LiteralPath $wgcLauncherPath)) {
+        throw 'The one-click WGC installer and launcher must be included in the Windows package.'
+    }
+    $installerText = Get-Content -LiteralPath $wgcInstallerPath -Raw
+    foreach ($requiredText in @(
+        'actions/runs',
+        'actions/artifacts',
+        'multilike-capture-wgc-windows-x64',
+        'Invoke-WebRequest',
+        'Expand-Archive',
+        'multilike-capture-wgc.exe',
+        'windows	ools',
+        '--version'
+    )) {
+        if (-not $installerText.Contains($requiredText)) {
+            throw "The WGC installer is missing required step: $requiredText"
+        }
+    }
+    if (-not (Get-Content -LiteralPath $wgcLauncherPath -Raw).Contains('PREPARAR-WGC.ps1')) {
+        throw 'The WGC double-click launcher must call PREPARAR-WGC.ps1.'
+    }
+
     Write-Host 'Local agent API integration tests passed.'
 }
 finally {

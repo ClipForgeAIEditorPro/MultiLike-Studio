@@ -29,7 +29,7 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 ## Captura de ventanas GDI o Windows Graphics Capture (experimental)
 
 - El uso normal no cambia: ejecuta INICIAR-SERVIDOR-LOCAL.cmd y la captura de ventanas utiliza GDI.
-- Para probar WGC, descarga el artefacto multilike-capture-wgc-windows-x64 desde el workflow Core Windows y copia multilike-capture-wgc.exe a windows/tools junto a FFmpeg. Después ejecuta INICIAR-SERVIDOR-LOCAL.cmd wgc.
+- Para probar WGC, haz doble clic en windows/PREPARAR-WGC.cmd. Buscará la última compilación aprobada y descargará/instalará el helper en windows/tools. Si GitHub no permite descargarlo automáticamente, abrirá la página del artefacto para que puedas bajar el ZIP y extraer el ejecutable en esa carpeta. Después ejecuta windows/INICIAR-SERVIDOR-LOCAL.cmd wgc.
 - WGC captura solo ventanas no minimizadas y es experimental. Cámara, micrófono y audio del sistema siguen utilizando sus capturadores independientes. Para volver al método anterior basta con ejecutar INICIAR-SERVIDOR-LOCAL.cmd gdi o sin argumento.
 - Android mostrará el método activo. Compara una misma ventana/juego en ambos modos: FPS del juego, uso de CPU/GPU (incluye Video Encode), FPS de captura, velocidad, temperatura y retraso. No asumas que WGC consume menos: la implementación actual copia cada imagen D3D11 a memoria CPU antes de Quick Sync y aún debe medirse en el equipo real.
 
