@@ -18,6 +18,7 @@ class ScenePipelineDiagnosticsTest {
                     targetBitrateKbps = 2_500,
                     currentOutputBitrateKbps = 2_180,
                     rtspPlayerCount = 2,
+                    actualOutputFps = 27,
                     inputs = listOf(
                         SceneInputPerformanceSample(
                             displayName = "Gameplay",
@@ -38,7 +39,8 @@ class ScenePipelineDiagnosticsTest {
 
         assertTrue(report.contains("30fps objetivo"))
         assertFalse(report.contains("30fps reales"))
-        assertTrue(report.contains("salida 2180kb/s"))
+        assertTrue(report.contains("bitrate salida 2180kb/s"))
+        assertTrue(report.contains("FPS salida RootEncoder 27"))
         assertTrue(report.contains("drops 7"))
         assertTrue(report.contains("primer frame 180ms"))
         assertTrue(report.contains("proc -3.5ms"))

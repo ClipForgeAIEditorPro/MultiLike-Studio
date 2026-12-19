@@ -23,7 +23,8 @@ internal data class SceneCanvasPerformanceSample(
     val targetBitrateKbps: Int,
     val currentOutputBitrateKbps: Long?,
     val rtspPlayerCount: Int,
-    val inputs: List<SceneInputPerformanceSample>
+    val inputs: List<SceneInputPerformanceSample>,
+    val actualOutputFps: Int? = null
 )
 
 internal data class SceneDevicePerformanceSample(
@@ -50,11 +51,14 @@ internal object ScenePipelineDiagnosticsFormatter {
 
         val canvasLines = canvases.map { canvas ->
             val currentBitrate = canvas.currentOutputBitrateKbps
-                ?.let { " · salida " + it + "kb/s" }
+                ?.let { " · bitrate salida " + it + "kb/s" }
                 ?: ""
+            val outputFps = canvas.actualOutputFps
+                ?.let { " · FPS salida RootEncoder " + it }
+                ?: " · FPS salida RootEncoder N/D"
             val header = canvas.label + " " + canvas.width + "x" + canvas.height +
                 " · " + canvas.targetFps + "fps objetivo · " +
-                canvas.targetBitrateKbps + "kb/s objetivo" + currentBitrate +
+                canvas.targetBitrateKbps + "kb/s objetivo" + currentBitrate + outputFps +
                 " · " + canvas.rtspPlayerCount + " decodificadores RTSP"
 
             val inputLines = canvas.inputs.map { input ->

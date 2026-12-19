@@ -23,6 +23,7 @@ import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.base.StreamBase
 import com.pedro.library.rtmp.RtmpStream
+import com.pedro.library.util.FpsListener
 import com.pedro.library.util.streamclient.RtmpStreamClient
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
@@ -104,6 +105,8 @@ internal class SceneOutputPipelineSet(
         val inputMetricsBySource = ConcurrentHashMap<String, InputMetrics>()
         val outputBitratesByDestination = ConcurrentHashMap<String, Long>()
         @Volatile var lastOutputBitrateKbps: Long? = null
+        @Volatile var actualOutputFps: Int? = null
+        @Volatile var outputFpsUpdatedAtElapsedMs: Long? = null
         var streamClient: RtmpStreamClient? = null
         var retryAttempts = 0
         var isLive = false
@@ -114,6 +117,9 @@ internal class SceneOutputPipelineSet(
     }
 
     private val appContext = context.applicationContext
+    private companion object {
+        const val OUTPUT_FPS_STALE_AFTER_MS = 5_000L
+    }
     private val mainHandler = Handler(Looper.getMainLooper())
     private val runtimes = linkedMapOf<SceneCanvasProfile, Runtime>()
 
@@ -273,7 +279,11 @@ internal class SceneOutputPipelineSet(
                 targetBitrateKbps = runtime.profile.videoBitrate / 1_000,
                 currentOutputBitrateKbps = currentBitrate,
                 rtspPlayerCount = runtime.videoPlayers.size,
-                inputs = inputs
+                inputs = inputs,
+                actualOutputFps = runtime.actualOutputFps?.takeIf {
+                    val updatedAt = runtime.outputFpsUpdatedAtElapsedMs ?: return@takeIf false
+                    SystemClock.elapsedRealtime() - updatedAt <= OUTPUT_FPS_STALE_AFTER_MS
+                }
             )
         }
         return ScenePipelineDiagnosticsFormatter.format(
@@ -346,6 +356,14 @@ internal class SceneOutputPipelineSet(
         runtime.cropTransformationsBySource[layout.sourceId]?.update(layout)
     }
 
+    private fun attachRuntimeFpsListener(runtime: Runtime): Runtime {
+        runtime.stream.setFpsListener(FpsListener.Callback { fps ->
+            runtime.actualOutputFps = fps.coerceAtLeast(0)
+            runtime.outputFpsUpdatedAtElapsedMs = SystemClock.elapsedRealtime()
+        })
+        return runtime
+    }
+
     private fun createRuntime(group: SceneOutputGroup, profile: RtmpVideoProfile): Runtime {
         val audioSource = PcmFanOutAudioSource(audioBus)
         if (group.destinations.size > 1) {
@@ -389,8 +407,8 @@ internal class SceneOutputPipelineSet(
                     "Audio encoder rejected ${group.profile.label}."
                 }
                 adapter.streamBase.getGlInterface().setForceRender(true, profile.fps)
-                return Runtime(
-                    group, profile, adapter.streamBase, audioSource, null, adapter
+                return attachRuntimeFpsListener(
+                    Runtime(group, profile, adapter.streamBase, audioSource, null, adapter)
                 )
             } catch (error: Throwable) {
                 runCatching { adapter.release() }
@@ -415,9 +433,10 @@ internal class SceneOutputPipelineSet(
             client.shouldSendPings(true)
             client.setSocketTimeout(5_000)
             candidate.getGlInterface().setForceRender(true, profile.fps)
-            return Runtime(
-                group, profile, candidate, audioSource, candidate, null
-            ).also { it.streamClient = client }
+            return attachRuntimeFpsListener(
+                Runtime(group, profile, candidate, audioSource, candidate, null)
+                    .also { it.streamClient = client }
+            )
         } catch (error: Throwable) {
             runCatching { candidate.release() }
             throw error
@@ -708,6 +727,8 @@ internal class SceneOutputPipelineSet(
         runtime.inputMetricsBySource.clear()
         runtime.outputBitratesByDestination.clear()
         runtime.lastOutputBitrateKbps = null
+        runtime.actualOutputFps = null
+        runtime.outputFpsUpdatedAtElapsedMs = null
 
         val adapter = runtime.multiDestinationAdapter
         if (adapter != null) {
