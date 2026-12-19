@@ -76,7 +76,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var additionalDestinationsInput: EditText
     private lateinit var primaryCanvasProfileSpinner: Spinner
     private lateinit var editVerticalCanvasButton: Button
-    private lateinit var startBroadcastButton
+    private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
     private lateinit var saveSceneButton: Button
     private lateinit var manageScenesButton: Button
@@ -130,7 +130,10 @@ class SceneEditorActivity : Activity() {
             val message = state.getString("status", "").orEmpty()
             if (message.isNotBlank()) status.text = message
             val active = state.getBoolean("active", false)
-            if (broadcastActive != active) broadcastActive = active
+            if (broadcastActive != active) {
+                broadcastActive = active
+                updateScenePresetButtons()
+            }
             if (::startBroadcastButton.isInitialized) {
                 startBroadcastButton.isEnabled = !active && layers.isNotEmpty()
                 stopBroadcastButton.isEnabled = active
@@ -891,7 +894,7 @@ class SceneEditorActivity : Activity() {
             .put("systemVolume", systemVolume)
             .put(
                 "canvasCompositions",
-                ScenePresetStore.encodeCanvasCompositionsJson(completeCompositions.canvasCompositions)
+                ScenePresetStore.encodeCanvasCompositionsJson(completeCompositions)
             )
 
         persistLayouts()
@@ -1883,6 +1886,11 @@ class SceneEditorActivity : Activity() {
         }
         root.addView(previewRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, previewHeight + dp(8)
+        ))
+        root.addView(label(
+            "Esquema de distribución de capas; no reproduce el vídeo.",
+            9f,
+            Color.rgb(145, 154, 170)
         ))
 
         root.addView(label("Capa que vas a editar", 11f, Color.rgb(170, 177, 190)))
