@@ -13,11 +13,31 @@ $tempRoot = Join-Path $env:TEMP ("MultiLike-Setup-" + [Guid]::NewGuid().ToString
 New-Item -ItemType Directory -Path $toolsPath,$downloadsPath,$tempRoot -Force | Out-Null
 
 function Download-File([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
-    Write-Host ("Descargando " + $Label + "...")
-    Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -MaximumRedirection 10
-    if (-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -lt $MinimumBytes) {
-        throw ("La descarga de " + $Label + " está incompleta.")
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        Write-Host ("Descargando " + $Label + " (intento " + $attempt + " de 3)...")
+        try {
+            if (Test-Path -LiteralPath $Destination) {
+                Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+            }
+            Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -MaximumRedirection 10 -TimeoutSec 90
+            if (-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -lt $MinimumBytes) {
+                throw ("La descarga de " + $Label + " está incompleta.")
+            }
+            return
+        }
+        catch {
+            $lastError = $_.Exception.Message
+            if (Test-Path -LiteralPath $Destination) {
+                Remove-Item -LiteralPath $Destination -Force -ErrorAction SilentlyContinue
+            }
+            if ($attempt -lt 3) {
+                Write-Warning ("No se completó la descarga de " + $Label + ". Se volverá a intentar.")
+                Start-Sleep -Seconds (2 * $attempt)
+            }
+        }
     }
+    throw ("No se pudo descargar " + $Label + " después de 3 intentos. " + $lastError)
 }
 
 function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
@@ -162,17 +182,27 @@ try {
     $apkPath = Join-Path $downloadsPath 'MultiLike-Studio.apk'
     Download-PublishedAsset "$releaseBase/studio-core-android-latest/app-debug.apk" $apkPath 'APK de MultiLike Studio' 1000000
 
-    # Verifica que los programas realmente arrancan y que FFmpeg incluye la ruta requerida.
-    $ffmpegVersion = & $ffmpeg -hide_banner -version 2>&1 | Select-Object -First 1
-    if ($LASTEXITCODE -ne 0) { throw 'FFmpeg no superó la comprobación de ejecución.' }
-    $encoderList = (& $ffmpeg -hide_banner -encoders 2>&1 | Out-String)
-    $deviceList = (& $ffmpeg -hide_banner -devices 2>&1 | Out-String)
-    if ($encoderList -notmatch 'h264_qsv') { throw 'El FFmpeg descargado no incluye el encoder h264_qsv.' }
-    if ($deviceList -notmatch 'gdigrab') { throw 'El FFmpeg descargado no incluye el dispositivo de captura GDI (gdigrab).' }
-    $mtxVersion = & $mediamtx --version 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw 'MediaMTX no superó la comprobación de ejecución.' }
-    $adbVersion = & $adb version 2>&1 | Select-Object -First 1
-    if ($LASTEXITCODE -ne 0) { throw 'ADB no superó la comprobación de ejecución.' }
+    # Verifica procesos nativos sin Select-Object en la salida: cortar stdout/stderr
+    # antes de que FFmpeg termine puede provocar un código de salida falso.
+    $ffmpegVersionResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -version'
+    if ($ffmpegVersionResult.ExitCode -ne 0) {
+        throw ("FFmpeg está presente, pero Windows no pudo ejecutarlo correctamente. " + $ffmpegVersionResult.StandardError + $ffmpegVersionResult.StandardOutput)
+    }
+    $ffmpegVersion = ($ffmpegVersionResult.StandardOutput -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -First 1)
+    $encoderResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -encoders'
+    if ($encoderResult.ExitCode -ne 0) { throw ("No se pudo consultar los encoders de FFmpeg. " + $encoderResult.StandardError) }
+    $encoderList = $encoderResult.StandardOutput + $encoderResult.StandardError
+    $deviceResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -devices'
+    if ($deviceResult.ExitCode -ne 0) { throw ("No se pudo consultar los dispositivos de FFmpeg. " + $deviceResult.StandardError) }
+    $deviceList = $deviceResult.StandardOutput + $deviceResult.StandardError
+    if ($encoderList -notmatch 'h264_qsv') { throw 'El FFmpeg instalado no incluye el encoder h264_qsv.' }
+    if ($deviceList -notmatch 'gdigrab') { throw 'El FFmpeg instalado no incluye el dispositivo de captura GDI (gdigrab).' }
+    $mtxResult = Invoke-MultiLikeNativeProcess -FilePath $mediamtx -Arguments '--version'
+    if ($mtxResult.ExitCode -ne 0) { throw ("MediaMTX no superó la comprobación de ejecución. " + $mtxResult.StandardError) }
+    $mtxVersion = $mtxResult.StandardOutput + $mtxResult.StandardError
+    $adbVersionResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments 'version'
+    if ($adbVersionResult.ExitCode -ne 0) { throw ("ADB no superó la comprobación de ejecución. " + $adbVersionResult.StandardError) }
+    $adbVersion = ($adbVersionResult.StandardOutput -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -First 1)
 
     Write-Host ''
     Write-Host 'Probando Intel Quick Sync con 30 fotogramas...'
