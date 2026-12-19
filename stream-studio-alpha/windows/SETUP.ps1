@@ -160,7 +160,6 @@ try {
         Write-Host 'No hay un teléfono Android autorizado por USB. El APK quedó en windows\downloads\MultiLike-Studio.apk.'
         Write-Host 'Conecta el Motorola, autoriza la depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
     }
-    }
 
     Write-Host ''
     Write-Host 'PREPARACIÓN COMPLETADA' -ForegroundColor Green
