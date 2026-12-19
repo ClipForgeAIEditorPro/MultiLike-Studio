@@ -49,6 +49,7 @@ class SceneEditorActivity : Activity() {
     private val layers = mutableListOf<VideoLayer>()
     private lateinit var canvas: FrameLayout
     private lateinit var status: TextView
+    private lateinit var captureHealth: TextView
     private lateinit var audioList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var serverInput: EditText
@@ -57,6 +58,8 @@ class SceneEditorActivity : Activity() {
     private lateinit var stopBroadcastButton: Button
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
+    private var screenActive = false
+    private var captureHealthPollInFlight = false
     private val serviceStatusHandler = Handler(Looper.getMainLooper())
     private val serviceStatusPoll = object : Runnable {
         override fun run() {
@@ -71,6 +74,13 @@ class SceneEditorActivity : Activity() {
                 stopBroadcastButton.isEnabled = active
             }
             serviceStatusHandler.postDelayed(this, 800L)
+        }
+    }
+    private val captureHealthPoll = object : Runnable {
+        override fun run() {
+            if (!screenActive || isFinishing || isDestroyed) return
+            refreshCaptureHealth()
+            serviceStatusHandler.postDelayed(this, PcStreamPollingPolicy.POLL_INTERVAL_MS)
         }
     }
     private var statusReceiverRegistered = false
@@ -134,6 +144,15 @@ class SceneEditorActivity : Activity() {
 
         status = label("Buscando señales activas…", 13f, Color.rgb(219, 225, 235))
         root.addView(status)
+        captureHealth = label(
+            "Rendimiento de captura de laptop: esperando métricas…",
+            11f,
+            Color.rgb(145, 154, 170)
+        ).apply {
+            setPadding(0, dp(4), 0, 0)
+            maxLines = 2
+        }
+        root.addView(captureHealth)
 
         canvas = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -234,6 +253,33 @@ class SceneEditorActivity : Activity() {
             canvas.layoutParams = params
         }
         layers.forEach { applyLayerLayout(it.frame, it.layout) }
+    }
+
+    private fun refreshCaptureHealth() {
+        if (!PcStreamPollingPolicy.shouldPoll(
+                isScreenActive = screenActive,
+                isLoading = loading,
+                isPollInFlight = captureHealthPollInFlight,
+                hasPendingActions = false
+            )
+        ) return
+
+        captureHealthPollInFlight = true
+        worker.execute {
+            val result = runCatching { PcAgentClient.fetchStreams() }
+            runOnUiThread {
+                captureHealthPollInFlight = false
+                if (!screenActive || isFinishing || isDestroyed) return@runOnUiThread
+
+                val streams = result.getOrNull() ?: return@runOnUiThread
+                val summary = PcStreamHealthFormatter.summarize(streams)
+                captureHealth.text = summary.text
+                captureHealth.setTextColor(
+                    if (summary.warning) Color.rgb(245, 186, 80)
+                    else Color.rgb(145, 154, 170)
+                )
+            }
+        }
     }
 
     private fun refreshScene() {
@@ -366,12 +412,17 @@ class SceneEditorActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        screenActive = true
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
+        serviceStatusHandler.removeCallbacks(captureHealthPoll)
         serviceStatusHandler.post(serviceStatusPoll)
+        serviceStatusHandler.postDelayed(captureHealthPoll, PcStreamPollingPolicy.POLL_INTERVAL_MS)
     }
 
     override fun onPause() {
+        screenActive = false
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
+        serviceStatusHandler.removeCallbacks(captureHealthPoll)
         super.onPause()
     }
 
@@ -693,8 +744,10 @@ class SceneEditorActivity : Activity() {
     }
 
     override fun onDestroy() {
+        screenActive = false
         releaseLayers()
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
+        serviceStatusHandler.removeCallbacks(captureHealthPoll)
         worker.shutdownNow()
         super.onDestroy()
     }
