@@ -125,15 +125,33 @@ try {
         $qsvOutput | Set-Content -LiteralPath (Join-Path $downloadsPath 'qsv-error.txt') -Encoding UTF8
     }
 
-    # Instala el APK solo si hay exactamente un teléfono autorizado.
-    $deviceLines = @(& $adb devices 2>&1)
-    $deviceLines = @($deviceLines | Where-Object { $_ -match '^\S+\s+device$' })
+    # ADB starts its local daemon on first use and writes that informational banner to stderr.
+    # Keep stdout/stderr separate so PowerShell does not mistake the banner for a terminating error.
+    $adbDevicesErrorPath = Join-Path $tempRoot 'adb-devices-stderr.txt'
+    $deviceOutput = @(& $adb devices 2> $adbDevicesErrorPath)
+    $adbDevicesExitCode = $LASTEXITCODE
+    if ($adbDevicesExitCode -ne 0) {
+        $adbDevicesError = ''
+        if (Test-Path -LiteralPath $adbDevicesErrorPath) {
+            $adbDevicesError = (Get-Content -LiteralPath $adbDevicesErrorPath -Raw -ErrorAction SilentlyContinue)
+        }
+        throw ("ADB no pudo consultar los dispositivos. " + $adbDevicesError)
+    }
+
+    # Only entries whose state is exactly "device" are authorized and ready.
+    $deviceLines = @($deviceOutput | Where-Object { $_ -match '^\S+\s+device$' })
     if ($deviceLines.Count -eq 1) {
         Write-Host ''
         Write-Host 'Instalando MultiLike Studio en el teléfono conectado...'
-        & $adb install -r $apkPath
-        if ($LASTEXITCODE -ne 0) {
-            throw 'ADB detectó el teléfono, pero no pudo instalar el APK. Revisa la autorización USB y el espacio libre.'
+        $adbInstallErrorPath = Join-Path $tempRoot 'adb-install-stderr.txt'
+        & $adb install -r $apkPath 2> $adbInstallErrorPath
+        $adbInstallExitCode = $LASTEXITCODE
+        if ($adbInstallExitCode -ne 0) {
+            $adbInstallError = ''
+            if (Test-Path -LiteralPath $adbInstallErrorPath) {
+                $adbInstallError = (Get-Content -LiteralPath $adbInstallErrorPath -Raw -ErrorAction SilentlyContinue)
+            }
+            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallError + " Revisa la autorización USB y el espacio libre.")
         }
         Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
     } elseif ($deviceLines.Count -gt 1) {
@@ -141,6 +159,7 @@ try {
     } else {
         Write-Host 'No hay un teléfono Android autorizado por USB. El APK quedó en windows\downloads\MultiLike-Studio.apk.'
         Write-Host 'Conecta el Motorola, autoriza la depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
+    }
     }
 
     Write-Host ''
