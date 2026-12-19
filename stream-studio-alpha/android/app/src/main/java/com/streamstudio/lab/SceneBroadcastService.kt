@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.rtmp.RtmpStream
@@ -259,7 +260,13 @@ class SceneBroadcastService : Service(), ConnectChecker {
                         .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                         .build()
                     player.setVideoSurface(surface)
-                    player.setMediaItem(MediaItem.fromUri(input.streamUrl))
+                    // ADB reverse carries the RTSP control/data path over the USB tunnel.
+                    // Force interleaved RTP over TCP so broadcast does not depend on UDP
+                    // forwarding through the USB tunnel.
+                    val rtspSource = RtspMediaSource.Factory()
+                        .setForceUseRtpTcp(true)
+                        .createMediaSource(MediaItem.fromUri(input.streamUrl))
+                    player.setMediaSource(rtspSource)
                     player.addListener(object : Player.Listener {
                         override fun onPlayerError(error: PlaybackException) {
                             publishStatus("Se perdió la señal de " + input.displayName.take(60))
