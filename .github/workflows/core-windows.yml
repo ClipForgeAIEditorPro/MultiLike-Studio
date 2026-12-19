@@ -14,11 +14,15 @@ jobs:
       - name: Validate PowerShell syntax
         shell: powershell
         run: |
-          Get-ChildItem stream-studio-alpha/windows -Include *.ps1,*.psm1 -File -Recurse | ForEach-Object {
-            $tokens = $null
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
-            if ($errors.Count) { throw ($errors | Out-String) }
+          $files = @(Get-ChildItem -Path stream-studio-alpha/windows -Recurse -File | Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.psm1' })
+          foreach ($file in $files) {
+            $parseTokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName,[ref]$parseTokens,[ref]$parseErrors) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $details = $parseErrors | ForEach-Object { '{0}:{1}: {2}' -f $file.FullName,$_.Extent.StartLineNumber,$_.Message }
+              throw ($details -join [Environment]::NewLine)
+            }
           }
       - name: Test source catalog
         shell: powershell
