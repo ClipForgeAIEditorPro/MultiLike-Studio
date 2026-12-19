@@ -28,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -74,7 +75,8 @@ class SceneEditorActivity : Activity() {
     private lateinit var keyInput: EditText
     private lateinit var additionalDestinationsInput: EditText
     private lateinit var primaryCanvasProfileSpinner: Spinner
-    private lateinit var startBroadcastButton: Button
+    private lateinit var editVerticalCanvasButton: Button
+    private lateinit var startBroadcastButton
     private lateinit var stopBroadcastButton: Button
     private lateinit var saveSceneButton: Button
     private lateinit var manageScenesButton: Button
@@ -197,6 +199,7 @@ class SceneEditorActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
     private val presetLibraryKey = "scene_presets_v1"
     private val presetActiveIdKey = "active_scene_preset_id"
+    private val canvasCompositionsKey = "scene_canvas_compositions_v2"
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
@@ -266,6 +269,15 @@ class SceneEditorActivity : Activity() {
         root.addView(scenePresetBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
         ).apply { topMargin = dp(4); bottomMargin = dp(4) })
+
+        editVerticalCanvasButton = Button(this).apply {
+            text = "Editar lienzo vertical 9:16"
+            isEnabled = false
+            setOnClickListener { showVerticalCanvasEditor() }
+        }
+        root.addView(editVerticalCanvasButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
+        ).apply { bottomMargin = dp(4) })
 
         val layoutHistoryBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -870,27 +882,7 @@ class SceneEditorActivity : Activity() {
         val activePresetId = prefs.getString(presetActiveIdKey, "").orEmpty()
         val activePreset = readScenePresets()
             ?.firstOrNull { it.id == activePresetId }
-        val livePresetLayers = layers.map { layer ->
-            ScenePresetLayer(
-                sourceId = layer.stream.sourceId,
-                kind = layer.stream.kind,
-                displayName = layer.stream.displayName,
-                layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
-            )
-        }
-        val sceneContext = ScenePreset(
-            id = activePreset?.id ?: "live-session",
-            name = activePreset?.name ?: "En vivo",
-            updatedAtEpochMillis = System.currentTimeMillis(),
-            layers = livePresetLayers,
-            microphoneVolumePercent = (micVolume * 100).toInt(),
-            systemAudioVolumePercent = (systemVolume * 100).toInt(),
-            canvasCompositions = activePreset?.canvasCompositions.orEmpty()
-        )
-        val completeCompositions = ScenePresetStore.completeCanvasCompositions(
-            sceneContext,
-            activePreset
-        )
+        val completeCompositions = resolveCurrentCanvasCompositions(activePreset)
 
         val config = JSONObject()
             .put("videos", org.json.JSONArray(videoInputs))
@@ -1783,10 +1775,327 @@ class SceneEditorActivity : Activity() {
         return runCatching { ScenePresetStore.decode(raw) }.getOrNull()
     }
 
+    private fun currentPresetLayers(): List<ScenePresetLayer> {
+        val snapshot = captureLayoutSnapshot()
+        return layers.map { layer ->
+            ScenePresetLayer(
+                sourceId = layer.stream.sourceId,
+                kind = layer.stream.kind,
+                displayName = layer.stream.displayName,
+                layout = snapshot[layer.stream.sourceId]
+                    ?: (layer.frame.tag as? SceneLayerLayout)
+                    ?: layer.layout
+            )
+        }
+    }
+
+    private fun resolveCurrentCanvasCompositions(previous: ScenePreset? = null): List<SceneCanvasComposition> {
+        val activePresetId = prefs.getString(presetActiveIdKey, "").orEmpty()
+        val activePreset = previous ?: readScenePresets()?.firstOrNull { it.id == activePresetId }
+        val stored = prefs.getString(canvasCompositionsKey, null)
+            ?.let { raw -> runCatching { ScenePresetStore.decodeCanvasCompositionsJson(raw) }.getOrNull() }
+        val context = ScenePreset(
+            id = activePreset?.id ?: "live-session",
+            name = activePreset?.name ?: "En vivo",
+            updatedAtEpochMillis = System.currentTimeMillis(),
+            layers = currentPresetLayers(),
+            microphoneVolumePercent = prefs.getInt("volume_microphone", 100).coerceIn(0, 100),
+            systemAudioVolumePercent = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100),
+            canvasCompositions = stored ?: activePreset?.canvasCompositions.orEmpty()
+        )
+        return ScenePresetStore.completeCanvasCompositions(context, activePreset).canvasCompositions
+    }
+
+    private fun persistCanvasCompositions(compositions: List<SceneCanvasComposition>) {
+        val safe = compositions.map { SceneCanvasCompositionPolicy.clamp(it) }
+        val encoded = ScenePresetStore.encodeCanvasCompositionsJson(safe)
+        prefs.edit().putString(canvasCompositionsKey, encoded).apply()
+
+        val existing = readScenePresets()
+        if (existing == null) {
+            status.text = "Composición guardada para esta sesión; la biblioteca de escenas necesita revisión."
+            return
+        }
+        val activeId = prefs.getString(presetActiveIdKey, "").orEmpty()
+        val active = existing.firstOrNull { it.id == activeId }
+        if (active != null) {
+            val updatedPreset = active.copy(
+                updatedAtEpochMillis = System.currentTimeMillis(),
+                layers = currentPresetLayers(),
+                canvasCompositions = safe
+            )
+            val updated = runCatching { ScenePresetStore.upsert(existing, updatedPreset) }
+                .getOrElse {
+                    status.text = it.message ?: "No se pudo actualizar la escena."
+                    return
+                }
+            prefs.edit().putString(presetLibraryKey, ScenePresetStore.encode(updated)).apply()
+            updateScenePresetButtons()
+        }
+        status.text = "Composición vertical 9:16 guardada sin modificar el lienzo horizontal."
+    }
+
+    private fun showVerticalCanvasEditor() {
+        if (layers.isEmpty()) {
+            status.text = "Activa al menos una fuente de vídeo antes de editar el lienzo vertical."
+            return
+        }
+        if (broadcastActive) {
+            status.text = "Detén la emisión para cambiar y guardar la composición vertical."
+            return
+        }
+
+        val activePresetId = prefs.getString(presetActiveIdKey, "").orEmpty()
+        val activePreset = readScenePresets()?.firstOrNull { it.id == activePresetId }
+        val current = resolveCurrentCanvasCompositions(activePreset)
+        var composition = current.first { it.profile == SceneCanvasProfile.PORTRAIT_9_16 }
+        var selectedSourceId = composition.layers.sortedBy { it.z }.first().sourceId
+        var binding = false
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(4))
+        }
+        root.addView(label(
+            "Lienzo vertical independiente · 9:16",
+            13f,
+            Color.rgb(72, 207, 231)
+        ))
+        root.addView(label(
+            "Estos cambios solo afectan al destino vertical. El encuadre horizontal permanece separado.",
+            10f,
+            Color.rgb(155, 165, 180)
+        ).apply { setPadding(0, dp(3), 0, dp(8)) })
+
+        val previewWidth = dp(126)
+        val previewHeight = dp(224)
+        val preview = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(7, 10, 15))
+                setStroke(dp(1), Color.rgb(72, 207, 231))
+                cornerRadius = dp(5).toFloat()
+            }
+            clipChildren = true
+        }
+        val previewRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            addView(preview, LinearLayout.LayoutParams(previewWidth, previewHeight))
+        }
+        root.addView(previewRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, previewHeight + dp(8)
+        ))
+
+        root.addView(label("Capa que vas a editar", 11f, Color.rgb(170, 177, 190)))
+        val sourcePicker = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@SceneEditorActivity,
+                android.R.layout.simple_spinner_item,
+                composition.layers.sortedBy { it.z }.map { it.displayName }
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        }
+        root.addView(sourcePicker, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+        ))
+
+        fun selectedLayer(): SceneCanvasLayerLayout =
+            composition.layers.first { it.sourceId == selectedSourceId }
+
+        fun redrawPreview() {
+            preview.removeAllViews()
+            composition.layers.sortedBy { it.z }.forEach { layer ->
+                val frame = FrameLayout(this).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        setColor(
+                            if (layer.kind == "window") Color.rgb(32, 105, 145)
+                            else Color.rgb(156, 112, 42)
+                        )
+                        setStroke(
+                            dp(1),
+                            if (layer.sourceId == selectedSourceId) Color.WHITE
+                            else Color.rgb(145, 160, 180)
+                        )
+                    }
+                    alpha = layer.opacity
+                    visibility = if (layer.visible) View.VISIBLE else View.INVISIBLE
+                }
+                val text = TextView(this).apply {
+                    this.text = layer.displayName.take(20) +
+                        if (layer.rotationDegrees != 0) " · ${layer.rotationDegrees}°" else ""
+                    setTextColor(Color.WHITE)
+                    textSize = 9f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                    maxLines = 2
+                    rotation = layer.rotationDegrees.toFloat()
+                }
+                frame.addView(text, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+                val width = (previewWidth * layer.width).roundToInt().coerceAtLeast(1)
+                val height = (previewHeight * layer.height).roundToInt().coerceAtLeast(1)
+                val params = FrameLayout.LayoutParams(width, height)
+                params.leftMargin = (previewWidth * layer.x).roundToInt()
+                params.topMargin = (previewHeight * layer.y).roundToInt()
+                preview.addView(frame, params)
+            }
+        }
+
+        lateinit var xSeek: SeekBar
+        lateinit var ySeek: SeekBar
+        lateinit var widthSeek: SeekBar
+        lateinit var heightSeek: SeekBar
+        lateinit var opacitySeek: SeekBar
+        lateinit var zoomSeek: SeekBar
+        lateinit var panXSeek: SeekBar
+        lateinit var panYSeek: SeekBar
+        val sliderRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(sliderRows)
+
+        fun createSlider(caption: String): SeekBar {
+            val line = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            line.addView(label(caption, 10f, Color.rgb(170, 177, 190)),
+                LinearLayout.LayoutParams(dp(76), dp(34)))
+            val seek = SeekBar(this).apply { max = 100 }
+            line.addView(seek, LinearLayout.LayoutParams(0, dp(34), 1f))
+            sliderRows.addView(line)
+            return seek
+        }
+        xSeek = createSlider("Posición X")
+        ySeek = createSlider("Posición Y")
+        widthSeek = createSlider("Ancho")
+        heightSeek = createSlider("Alto")
+        opacitySeek = createSlider("Opacidad")
+        zoomSeek = createSlider("Zoom")
+        panXSeek = createSlider("Pan X")
+        panYSeek = createSlider("Pan Y")
+
+        lateinit var lockButton: Button
+        lateinit var visibilityButton: Button
+        lateinit var refreshEditor: () -> Unit
+        val updateLayer: (SceneCanvasLayerLayout, Boolean) -> Unit = { updated, allowLockedChange ->
+            val previous = selectedLayer()
+            if (previous.locked && !allowLockedChange) {
+                Unit
+            } else {
+                composition = SceneCanvasCompositionPolicy.clamp(
+                    composition.copy(layers = composition.layers.map {
+                        if (it.sourceId == updated.sourceId) updated else it
+                    })
+                )
+                refreshEditor()
+            }
+        }
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        val rotationButton = Button(this).apply {
+            text = "Girar 90°"
+            setOnClickListener {
+                val layer = selectedLayer()
+                if (!layer.locked) updateLayer(layer.copy(rotationDegrees = (layer.rotationDegrees + 90) % 360), false)
+            }
+        }
+        visibilityButton = Button(this).apply {
+            setOnClickListener {
+                val layer = selectedLayer()
+                if (!layer.locked) updateLayer(layer.copy(visible = !layer.visible), false)
+            }
+        }
+        lockButton = Button(this).apply {
+            setOnClickListener {
+                val layer = selectedLayer()
+                updateLayer(layer.copy(locked = !layer.locked), true)
+            }
+        }
+        actionRow.addView(rotationButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        actionRow.addView(visibilityButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        actionRow.addView(lockButton, LinearLayout.LayoutParams(0, dp(40), 1f))
+        root.addView(actionRow)
+
+        refreshEditor = {
+            binding = true
+            val layer = selectedLayer()
+            xSeek.progress = (layer.x * 100f).roundToInt().coerceIn(0, 100)
+            ySeek.progress = (layer.y * 100f).roundToInt().coerceIn(0, 100)
+            widthSeek.progress = (((layer.width - 0.06f) / 0.94f) * 100f).roundToInt().coerceIn(0, 100)
+            heightSeek.progress = (((layer.height - 0.06f) / 0.94f) * 100f).roundToInt().coerceIn(0, 100)
+            opacitySeek.progress = (layer.opacity * 100f).roundToInt().coerceIn(0, 100)
+            zoomSeek.progress = (((layer.crop.zoom - 1f) / 2f) * 100f).roundToInt().coerceIn(0, 100)
+            panXSeek.progress = ((layer.crop.panX + 1f) * 50f).roundToInt().coerceIn(0, 100)
+            panYSeek.progress = ((layer.crop.panY + 1f) * 50f).roundToInt().coerceIn(0, 100)
+            listOf(xSeek, ySeek, widthSeek, heightSeek, opacitySeek, zoomSeek, panXSeek, panYSeek)
+                .forEach { it.isEnabled = !layer.locked }
+            visibilityButton.text = if (layer.visible) "Ocultar" else "Mostrar"
+            visibilityButton.isEnabled = !layer.locked
+            rotationButton.isEnabled = !layer.locked
+            lockButton.text = if (layer.locked) "Desbloquear" else "Bloquear"
+            binding = false
+            redrawPreview()
+        }
+
+        fun bindSeek(seek: SeekBar, transform: (SceneCanvasLayerLayout, Int) -> SceneCanvasLayerLayout) {
+            seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
+                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (binding || !fromUser) return
+                    updateLayer(transform(selectedLayer(), progress), false)
+                }
+                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
+            })
+        }
+
+        bindSeek(xSeek) { layer, progress -> layer.copy(x = progress / 100f) }
+        bindSeek(ySeek) { layer, progress -> layer.copy(y = progress / 100f) }
+        bindSeek(widthSeek) { layer, progress -> layer.copy(width = 0.06f + progress / 100f * 0.94f) }
+        bindSeek(heightSeek) { layer, progress -> layer.copy(height = 0.06f + progress / 100f * 0.94f) }
+        bindSeek(opacitySeek) { layer, progress -> layer.copy(opacity = progress / 100f) }
+        bindSeek(zoomSeek) { layer, progress ->
+            layer.copy(crop = SceneCropPolicy.clamp(layer.crop.copy(zoom = 1f + progress / 50f)))
+        }
+        bindSeek(panXSeek) { layer, progress ->
+            layer.copy(crop = SceneCropPolicy.clamp(layer.crop.copy(panX = (progress - 50) / 50f)))
+        }
+        bindSeek(panYSeek) { layer, progress ->
+            layer.copy(crop = SceneCropPolicy.clamp(layer.crop.copy(panY = (progress - 50) / 50f)))
+        }
+
+        sourcePicker.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                selectedSourceId = composition.layers.sortedBy { it.z }.getOrNull(position)?.sourceId
+                    ?: return
+                refreshEditor()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        refreshEditor()
+        val scroll = ScrollView(this).apply { addView(root) }
+        AlertDialog.Builder(this)
+            .setTitle("Editar lienzo vertical")
+            .setView(scroll)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar composición") { _, _ ->
+                val saved = current.map { existing ->
+                    if (existing.profile == SceneCanvasProfile.PORTRAIT_9_16) composition else existing
+                }
+                persistCanvasCompositions(saved)
+            }
+            .show()
+    }
+
     private fun updateScenePresetButtons() {
         if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty()
         if (::manageScenesButton.isInitialized) {
             manageScenesButton.isEnabled = readScenePresets()?.isNotEmpty() == true
+        }
+        if (::editVerticalCanvasButton.isInitialized) {
+            editVerticalCanvasButton.isEnabled = layers.isNotEmpty() && !broadcastActive
         }
     }
 
@@ -1865,7 +2174,8 @@ class SceneEditorActivity : Activity() {
                 )
             },
             microphoneVolumePercent = prefs.getInt("volume_microphone", 100).coerceIn(0, 100),
-            systemAudioVolumePercent = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100)
+            systemAudioVolumePercent = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100),
+            canvasCompositions = resolveCurrentCanvasCompositions(existing.firstOrNull { it.id == id })
         )
         val updated = runCatching { ScenePresetStore.upsert(existing, preset) }
             .getOrElse {
@@ -1952,7 +2262,10 @@ class SceneEditorActivity : Activity() {
                 val updated = ScenePresetStore.delete(current, preset.id)
                 prefs.edit().putString(presetLibraryKey, ScenePresetStore.encode(updated)).apply()
                 if (prefs.getString(presetActiveIdKey, null) == preset.id) {
-                    prefs.edit().remove(presetActiveIdKey).apply()
+                    prefs.edit()
+                        .remove(presetActiveIdKey)
+                        .remove(canvasCompositionsKey)
+                        .apply()
                 }
                 updateScenePresetButtons()
                 status.text = "Escena «" + preset.name + "» eliminada."
@@ -1996,10 +2309,12 @@ class SceneEditorActivity : Activity() {
         layoutHistory.record(before, captureLayoutSnapshot())
         persistLayouts()
 
+        val presetCompositions = ScenePresetStore.completeCanvasCompositions(preset).canvasCompositions
         prefs.edit()
             .putInt("volume_microphone", preset.microphoneVolumePercent)
             .putInt("volume_system_audio", preset.systemAudioVolumePercent)
             .putString(presetActiveIdKey, preset.id)
+            .putString(canvasCompositionsKey, ScenePresetStore.encodeCanvasCompositionsJson(presetCompositions))
             .apply()
         renderAudioControls(activeAudioStreams)
         if (broadcastActive) {
