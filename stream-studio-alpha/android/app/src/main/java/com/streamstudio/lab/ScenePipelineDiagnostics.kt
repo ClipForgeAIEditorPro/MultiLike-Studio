@@ -8,6 +8,7 @@ internal data class SceneInputPerformanceSample(
     val width: Int,
     val height: Int,
     val droppedFrames: Long,
+    val droppedFramesLastWindow: Long = 0L,
     val decoderInitMs: Long?,
     val firstFrameMs: Long?,
     val averageProcessingOffsetMs: Double?,
@@ -51,6 +52,55 @@ internal object SceneProcessCpuPolicy {
     }
 }
 
+
+
+/**
+ * Produces advisory actions only. It never changes output profiles while a
+ * broadcast is active, because doing so would require rebuilding encoders.
+ */
+internal object ScenePerformanceRecommendationPolicy {
+    fun recommend(
+        device: SceneDevicePerformanceSample,
+        canvases: List<SceneCanvasPerformanceSample>
+    ): String {
+        val thermal = device.thermalStatus
+        if (thermal != null && thermal >= 5) {
+            return "ALTO RIESGO: detén la prueba ahora; Android informa temperatura de emergencia."
+        }
+        if (thermal != null && thermal >= 4) {
+            return "DETENER PRUEBA: temperatura crítica. Deja enfriar el teléfono antes de continuar."
+        }
+        if (thermal != null && thermal >= 3) {
+            return "REDUCIR CARGA: temperatura severa. Detén el directo de prueba o usa un solo lienzo."
+        }
+        if (device.lowMemory == true) {
+            return "REDUCIR CARGA: Android informa poca memoria disponible. Cierra otras apps y reduce fuentes."
+        }
+
+        val weakOutput = canvases.any { canvas ->
+            val fps = canvas.actualOutputFps
+            fps != null && canvas.targetFps > 0 && fps < canvas.targetFps * 0.8
+        }
+        if (weakOutput) {
+            return "REVISAR ENCODER: los FPS de salida están por debajo del 80% del objetivo. Prueba el siguiente perfil inferior."
+        }
+
+        val droppedBurst = canvases.any { canvas ->
+            canvas.inputs.any { it.droppedFramesLastWindow >= 8L }
+        }
+        if (droppedBurst) {
+            return "REVISAR DECODIFICACIÓN: se descartaron muchos cuadros en los últimos 3 segundos. Reduce fuentes o resolución de entrada."
+        }
+
+        val highCpu = device.appCpuPercent != null && device.appCpuPercent >= 70.0
+        if (highCpu) {
+            return "REVISAR CPU: MultiLike está usando mucha capacidad de proceso. Reduce fuentes o evita tareas en segundo plano."
+        }
+
+        return "CARGA SIN ALERTAS: continúa midiendo FPS, temperatura y sincronización."
+    }
+}
+
 internal object ScenePipelineDiagnosticsFormatter {
     fun format(
         device: SceneDevicePerformanceSample,
@@ -66,7 +116,8 @@ internal object ScenePipelineDiagnosticsFormatter {
         if (device.lowMemory == true) memoryParts += "memoria baja"
         val deviceLine = memoryParts.joinToString(" · ")
 
-        if (canvases.isEmpty()) return "Diagnóstico de emisión · " + deviceLine + "\nSin lienzos activos."
+        if (canvases.isEmpty()) return "Diagnóstico de emisión · " + deviceLine + "\nSin lienzos activos.\n" +
+            ScenePerformanceRecommendationPolicy.recommend(device, canvases)
 
         val canvasLines = canvases.map { canvas ->
             val currentBitrate = canvas.currentOutputBitrateKbps
@@ -95,14 +146,17 @@ internal object ScenePipelineDiagnosticsFormatter {
                 } ?: ""
                 val error = input.lastPlayerError?.let { " · error " + safeLabel(it) } ?: ""
                 "  " + name + ": " + decoder + " · " + size +
-                    " · drops " + input.droppedFrames + startup + init + offset + error +
+                    " · drops " + input.droppedFramesLastWindow + "/3s (total " +
+                    input.droppedFrames + ")" + startup + init + offset + error +
                     if (input.codecErrors > 0) " · codec errors " + input.codecErrors else ""
             }
             (listOf(header) + inputLines).joinToString("\n")
         }
 
-        return (listOf("DIAGNÓSTICO DE EMISIÓN · " + deviceLine) + canvasLines)
-            .joinToString("\n")
+        return (listOf(
+            "DIAGNÓSTICO DE EMISIÓN · " + deviceLine,
+            ScenePerformanceRecommendationPolicy.recommend(device, canvases)
+        ) + canvasLines).joinToString("\n")
     }
 
     fun thermalLabel(status: Int?): String = when (status) {

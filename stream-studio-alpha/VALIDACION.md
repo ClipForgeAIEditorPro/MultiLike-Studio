@@ -160,3 +160,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Tests verifican el formato de reporte, la diferencia entre FPS objetivo y FPS RootEncoder, bitrate actual, frames descartados, latencia de procesamiento, estado térmico, campos de RAM/CPU y normalización/clamp del porcentaje de CPU.
 - GitHub Actions: [50542583805](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50542583805) aprobó instrumentación Media3/Android; [50542993036](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50542993036) aprobó medición de FPS RootEncoder 2.8.2; [50543354580](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50543354580) aprobó métricas PSS/CPU de proceso. Las ejecuciones corrieron `:app:testDebugUnitTest` y `:app:assembleDebug`.
 - **Pendiente de hardware:** medir desde el Motorola Edge 50 Fusion una emisión privada de 30–60 minutos con ambos lienzos, comparar los contadores, FPS, RAM, CPU, temperatura, A/V y reconexiones. Los valores de CI son pruebas automatizadas, no mediciones del teléfono.
+
+
+
+## Recomendación de rendimiento Dual Canvas
+- El contador de cuadros descartados ahora muestra el total acumulado y el incremento durante cada ventana de diagnóstico de 3 segundos.
+- Añadida una política de recomendaciones informativas, sin cambios automáticos de perfil durante una emisión: detención por térmica crítica/emergencia; bajar carga por térmica severa o memoria baja; revisar encoder si FPS de salida cae por debajo del 80% del objetivo; revisar decodificación si se descartan 8 o más cuadros por fuente en la ventana de 3 segundos; revisar CPU si el proceso MultiLike supera el 70% normalizado.
+- La política prioriza la seguridad térmica y la presión de memoria antes de sugerir cambios de encoder o decodificación. No reinicia ni modifica una transmisión activa.
+- Pruebas unitarias cubren cada umbral, prioridad y el contador de cuadros por ventana.
+- Los umbrales son heurísticas conservadoras para orientar la prueba; deben ajustarse con registros del Edge 50 Fusion, no se consideran calibrados para ese equipo hasta completar la prueba física.

@@ -58,6 +58,7 @@ internal class SceneOutputPipelineSet(
 
     private class InputMetrics(val createdAtElapsedMs: Long) {
         val droppedFrames = AtomicLong(0L)
+        val droppedFramesSinceSnapshot = AtomicLong(0L)
         val processingOffsetTotalUs = AtomicLong(0L)
         val processingOffsetFrameCount = AtomicLong(0L)
         val codecErrors = AtomicInteger(0)
@@ -82,6 +83,7 @@ internal class SceneOutputPipelineSet(
                 width = width,
                 height = height,
                 droppedFrames = droppedFrames.get(),
+                droppedFramesLastWindow = droppedFramesSinceSnapshot.getAndSet(0L),
                 decoderInitMs = decoderInitMs,
                 firstFrameMs = firstFrameMs,
                 averageProcessingOffsetMs = averageOffset,
@@ -514,6 +516,7 @@ internal class SceneOutputPipelineSet(
                             ) {
                                 if (droppedFrames > 0) {
                                     inputMetrics.droppedFrames.addAndGet(droppedFrames.toLong())
+                                    inputMetrics.droppedFramesSinceSnapshot.addAndGet(droppedFrames.toLong())
                                 }
                             }
 
