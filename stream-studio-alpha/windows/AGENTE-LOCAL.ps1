@@ -304,7 +304,29 @@ function Get-ActiveStreams {
             $entry.Kind -notin @('window','camera') -or
             ($null -ne $progress.frame -and $progress.frame -gt 0)
         )
-        $state = if ($entry.Process.HasExited) { 'failed' } elseif ($hasFreshOutput) { 'active' } else { 'starting' }
+        $startedAt = [DateTime]::MinValue
+        $startedAtValid = [DateTime]::TryParse(
+            [string]$entry.StartedAtUtc,
+            [System.Globalization.CultureInfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$startedAt
+        )
+        $startupAgeSeconds = if ($startedAtValid) {
+            [math]::Max(0, ((Get-Date).ToUniversalTime() - $startedAt.ToUniversalTime()).TotalSeconds)
+        } else {
+            86400
+        }
+        # Keep a live but silent worker controllable: "starting" is temporary,
+        # while "stalled" means its process survived but media progress went stale.
+        $state = if ($entry.Process.HasExited) {
+            'failed'
+        } elseif ($hasFreshOutput) {
+            'active'
+        } elseif ($startupAgeSeconds -le 8) {
+            'starting'
+        } else {
+            'stalled'
+        }
         $exitCode = $null
         if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
         $items.Add([ordered]@{
