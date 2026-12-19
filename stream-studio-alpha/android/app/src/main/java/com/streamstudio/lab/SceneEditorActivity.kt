@@ -1,6 +1,7 @@
 package com.streamstudio.lab
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -37,6 +38,7 @@ import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
+import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
@@ -71,6 +73,8 @@ class SceneEditorActivity : Activity() {
     private lateinit var additionalDestinationsInput: EditText
     private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
+    private lateinit var saveSceneButton: Button
+    private lateinit var manageScenesButton: Button
     private lateinit var undoLayoutButton: Button
     private lateinit var redoLayoutButton: Button
     private lateinit var selectedLayerLabel: TextView
@@ -188,6 +192,8 @@ class SceneEditorActivity : Activity() {
     private var activityStarted = false
     private var unsupportedVideoCount = 0
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
+    private val presetLibraryKey = "scene_presets_v1"
+    private val presetActiveIdKey = "active_scene_preset_id"
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
 
@@ -233,6 +239,30 @@ class SceneEditorActivity : Activity() {
             maxLines = 2
         }
         root.addView(captureHealth)
+
+        val scenePresetBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        saveSceneButton = Button(this).apply {
+            text = "Guardar escena"
+            setOnClickListener { showSaveSceneDialog() }
+        }
+        manageScenesButton = Button(this).apply {
+            text = "Mis escenas"
+            isEnabled = false
+            setOnClickListener { showSavedScenesDialog() }
+        }
+        scenePresetBar.addView(
+            saveSceneButton,
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
+        )
+        scenePresetBar.addView(
+            manageScenesButton,
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(6) }
+        )
+        root.addView(scenePresetBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+        ).apply { topMargin = dp(4); bottomMargin = dp(4) })
 
         val layoutHistoryBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -640,6 +670,7 @@ class SceneEditorActivity : Activity() {
 
         renderAudioControls(audio)
         startBroadcastButton.isEnabled = selectedVideos.isNotEmpty()
+        canvas.post { updateScenePresetButtons() }
     }
 
     private fun renderAudioControls(audio: List<PcActiveStream>) {
@@ -1676,6 +1707,253 @@ class SceneEditorActivity : Activity() {
         prefs.edit().putString("layouts", root.toString()).apply()
     }
 
+
+    private fun readScenePresets(): List<ScenePreset>? {
+        val raw = prefs.getString(presetLibraryKey, null) ?: return emptyList()
+        return runCatching { ScenePresetStore.decode(raw) }.getOrNull()
+    }
+
+    private fun updateScenePresetButtons() {
+        if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty()
+        if (::manageScenesButton.isInitialized) {
+            manageScenesButton.isEnabled = readScenePresets()?.isNotEmpty() == true
+        }
+    }
+
+    private fun showSaveSceneDialog() {
+        if (layers.isEmpty()) {
+            status.text = "Activa al menos una fuente de vídeo antes de guardar una escena."
+            return
+        }
+        val stored = readScenePresets()
+        if (stored == null) {
+            status.text = "La biblioteca está dañada o usa una versión incompatible. No se modificó."
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "Nombre de la escena"
+            setSingleLine(true)
+            setText("Escena " + (stored.size + 1))
+            setSelection(text.length)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Guardar escena actual")
+            .setMessage("Se guardarán las capas, sus transformaciones y los niveles de audio.")
+            .setView(input)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Guardar") { _, _ ->
+                saveNamedScene(input.text?.toString().orEmpty())
+            }
+            .show()
+    }
+
+    private fun saveNamedScene(rawName: String) {
+        if (layers.isEmpty()) return
+        val name = runCatching { ScenePresetStore.normalizeName(rawName) }
+            .getOrElse {
+                status.text = it.message ?: "Nombre de escena no válido."
+                return
+            }
+        val existing = readScenePresets()
+        if (existing == null) {
+            status.text = "La biblioteca está dañada o usa una versión incompatible. No se modificó."
+            return
+        }
+        val collision = existing.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        if (collision != null) {
+            AlertDialog.Builder(this)
+                .setTitle("Reemplazar escena guardada")
+                .setMessage("Ya existe «" + collision.name + "». ¿Quieres reemplazarla con el encuadre actual?")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Reemplazar") { _, _ ->
+                    writeCurrentScenePreset(name, collision.id, existing)
+                }
+                .show()
+            return
+        }
+        if (existing.size >= ScenePresetStore.MAX_PRESETS) {
+            status.text = "Límite alcanzado: elimina una escena antes de guardar otra."
+            return
+        }
+        writeCurrentScenePreset(name, UUID.randomUUID().toString(), existing)
+    }
+
+    private fun writeCurrentScenePreset(name: String, id: String, existing: List<ScenePreset>) {
+        val snapshot = captureLayoutSnapshot()
+        val preset = ScenePreset(
+            id = id,
+            name = name,
+            updatedAtEpochMillis = System.currentTimeMillis(),
+            layers = layers.map { layer ->
+                ScenePresetLayer(
+                    sourceId = layer.stream.sourceId,
+                    kind = layer.stream.kind,
+                    displayName = layer.stream.displayName,
+                    layout = snapshot[layer.stream.sourceId]
+                        ?: (layer.frame.tag as? SceneLayerLayout)
+                        ?: layer.layout
+                )
+            },
+            microphoneVolumePercent = prefs.getInt("volume_microphone", 100).coerceIn(0, 100),
+            systemAudioVolumePercent = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100)
+        )
+        val updated = runCatching { ScenePresetStore.upsert(existing, preset) }
+            .getOrElse {
+                status.text = it.message ?: "No se pudo guardar la escena."
+                return
+            }
+        runCatching {
+            prefs.edit()
+                .putString(presetLibraryKey, ScenePresetStore.encode(updated))
+                .putString(presetActiveIdKey, preset.id)
+                .apply()
+        }.onSuccess {
+            updateScenePresetButtons()
+            status.text = "Escena «" + name + "» guardada en este teléfono."
+        }.onFailure {
+            status.text = "No se pudo guardar la escena: " + (it.message ?: "error")
+        }
+    }
+
+    private fun showSavedScenesDialog() {
+        val presets = readScenePresets()
+        if (presets == null) {
+            status.text = "La biblioteca está dañada o usa una versión incompatible. No se modificó."
+            return
+        }
+        if (presets.isEmpty()) {
+            status.text = "Todavía no hay escenas guardadas."
+            updateScenePresetButtons()
+            return
+        }
+        val ordered = presets.sortedByDescending { it.updatedAtEpochMillis }
+        AlertDialog.Builder(this)
+            .setTitle("Escenas guardadas")
+            .setItems(ordered.map { it.name }.toTypedArray()) { _, index ->
+                showScenePresetActions(ordered[index])
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun showScenePresetActions(preset: ScenePreset) {
+        val actions = arrayOf("Cargar en el lienzo", "Actualizar desde el lienzo actual", "Eliminar")
+        AlertDialog.Builder(this)
+            .setTitle(preset.name)
+            .setItems(actions) { _, index ->
+                when (index) {
+                    0 -> loadScenePreset(preset)
+                    1 -> confirmUpdateScenePreset(preset)
+                    2 -> confirmDeleteScenePreset(preset)
+                }
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
+    private fun confirmUpdateScenePreset(preset: ScenePreset) {
+        AlertDialog.Builder(this)
+            .setTitle("Actualizar «" + preset.name + "»")
+            .setMessage("La escena guardada se reemplazará con las capas y niveles actuales.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Actualizar") { _, _ ->
+                val current = readScenePresets()
+                if (current == null) {
+                    status.text = "No se pudo leer la biblioteca de escenas."
+                    return@setPositiveButton
+                }
+                val existing = current.firstOrNull { it.id == preset.id } ?: return@setPositiveButton
+                writeCurrentScenePreset(existing.name, existing.id, current)
+            }
+            .show()
+    }
+
+    private fun confirmDeleteScenePreset(preset: ScenePreset) {
+        AlertDialog.Builder(this)
+            .setTitle("Eliminar «" + preset.name + "»")
+            .setMessage("Esta acción elimina la copia guardada de este teléfono. No cambia el lienzo actual.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Eliminar") { _, _ ->
+                val current = readScenePresets()
+                if (current == null) {
+                    status.text = "No se pudo leer la biblioteca de escenas."
+                    return@setPositiveButton
+                }
+                val updated = ScenePresetStore.delete(current, preset.id)
+                prefs.edit().putString(presetLibraryKey, ScenePresetStore.encode(updated)).apply()
+                if (prefs.getString(presetActiveIdKey, null) == preset.id) {
+                    prefs.edit().remove(presetActiveIdKey).apply()
+                }
+                updateScenePresetButtons()
+                status.text = "Escena «" + preset.name + "» eliminada."
+            }
+            .show()
+    }
+
+    private fun loadScenePreset(preset: ScenePreset) {
+        if (layers.isEmpty()) {
+            status.text = "Activa primero las fuentes usadas por esta escena."
+            return
+        }
+        val resolved = ScenePresetStore.resolveLayouts(
+            preset.layers,
+            layers.map { ScenePresetActiveLayer(it.stream.sourceId, it.stream.kind) }
+        )
+        if (resolved.isEmpty()) {
+            status.text = "No hay fuentes compatibles con «" + preset.name + "». Activa su juego/ventana o webcam."
+            return
+        }
+
+        val before = captureLayoutSnapshot()
+        layers.forEach { layer ->
+            val layout = resolved[layer.stream.sourceId] ?: return@forEach
+            val safe = SceneLayoutPolicy.clamp(layout)
+            layer.frame.tag = safe
+            applyLayerLayout(layer.frame, safe)
+            applyLayerVisibility(layer, safe)
+            layer.cropTransformation.update(safe.crop)
+        }
+        val ordered = layers.sortedWith(
+            compareBy<VideoLayer> {
+                (it.frame.tag as? SceneLayerLayout)?.z ?: canvas.indexOfChild(it.frame)
+            }.thenBy { canvas.indexOfChild(it.frame) }
+        )
+        ordered.forEach { layer ->
+            canvas.removeView(layer.frame)
+            canvas.addView(layer.frame)
+        }
+        synchronizeLayerStack()
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+
+        prefs.edit()
+            .putInt("volume_microphone", preset.microphoneVolumePercent)
+            .putInt("volume_system_audio", preset.systemAudioVolumePercent)
+            .putString(presetActiveIdKey, preset.id)
+            .apply()
+        renderAudioControls(activeAudioStreams)
+        if (broadcastActive) {
+            updateLiveAudioVolume("microphone", preset.microphoneVolumePercent)
+            updateLiveAudioVolume("system_audio", preset.systemAudioVolumePercent)
+            layers.forEach { layer ->
+                val layout = (layer.frame.tag as? SceneLayerLayout) ?: return@forEach
+                queueLiveLayerLayoutUpdate(layer, layout)
+            }
+            flushPendingLiveLayerUpdates()
+            updateLiveLayerChrome()
+        }
+        updateHistoryButtons()
+        updateSelectedLayerControls()
+        val matched = resolved.size
+        val total = preset.layers.size
+        status.text = if (matched == total) {
+            "Escena «" + preset.name + "» cargada."
+        } else {
+            "Escena «" + preset.name + "» cargada parcialmente: " + matched +
+                " de " + total + " capas vinculadas; las demás conservaron su encuadre."
+        }
+    }
+
     private fun releaseLayers() {
         if (broadcastPreviewView != null) {
             removeBroadcastPreviewView(sendDetach = broadcastActive)
@@ -1696,6 +1974,7 @@ class SceneEditorActivity : Activity() {
         selectedLiveLayerId = null
         updateHistoryButtons()
         updateSelectedLayerControls()
+        updateScenePresetButtons()
     }
 
     override fun onStart() {
