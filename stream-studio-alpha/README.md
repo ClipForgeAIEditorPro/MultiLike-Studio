@@ -1,5 +1,20 @@
 # MultiLike Studio — laboratorio 0.12
 
+
+## Inicio rápido — primera versión instalable
+
+Para preparar el flujo **laptop → Motorola → plataforma** sin instalar herramientas manualmente:
+
+1. En Windows, abre la carpeta `stream-studio-alpha/windows` y haz doble clic en `SETUP.cmd`.
+2. El instalador descarga FFmpeg, MediaMTX local y ADB; obtiene el helper WASAPI y el APK desde las últimas compilaciones aprobadas de esta rama. Si detecta exactamente un teléfono autorizado por USB, instala el APK automáticamente. Si no, deja el instalador en `windows/downloads/MultiLike-Studio.apk`.
+3. Conecta el Motorola por un cable de datos, activa Depuración USB y acepta el mensaje de autorización. Si el APK quedó descargado, vuelve a ejecutar `SETUP.cmd`.
+4. Haz doble clic en `INICIAR-SERVIDOR-LOCAL.cmd` y deja la ventana abierta mientras uses el estudio.
+5. En el Motorola abre **MultiLike Studio → Fuentes de mi laptop → Actualizar fuentes y estados**. Inicia por separado una ventana/juego y las entradas de audio o cámara que vayas a usar; luego abre **Abrir escena**.
+
+**Importante:** MediaMTX se ejecuta únicamente dentro de la laptop y enlazado a `127.0.0.1`; actúa como puente local de medios para el túnel USB. No se configura hosting, nube, servidor externo, puertos del router ni conexión Wi-Fi. La captura GDI es provisional: para la primera prueba usa una ventana o juego en modo ventana/sin bordes, no pantalla completa exclusiva. Antes de introducir una clave RTMP pública, confirma primero que la escena local se ve correctamente.
+
+La primera preparación descarga FFmpeg y herramientas de Windows; en ejecuciones posteriores conserva los archivos ya instalados.
+
 El flujo principal es **Laptop → Celular → Plataforma**. Windows captura por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; el teléfono recibe esas señales, organiza las capas y es quien compone, mezcla y codifica el directo. La cámara del celular queda como modo opcional. En 0.12, el editor Android ya conecta hasta dos fuentes de vídeo RTSP a un compositor OpenGL/RootEncoder, incorpora el audio de laptop a un mezclador PCM estéreo con niveles independientes y permite iniciar/detener una salida RTMP/RTMPS desde el propio celular. La salida actual es un único destino por sesión; utiliza perfiles adaptativos 720p30 → 540p30 → 480p30 → 360p30 y reconexión acotada. El flujo usa USB + ADB reverse; el emparejamiento Wi-Fi aún no está implementado. La integración pasó CI, pero sigue pendiente la validación física de captura, sincronía, temperatura y estabilidad en el Motorola. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Flujo de producto objetivo
