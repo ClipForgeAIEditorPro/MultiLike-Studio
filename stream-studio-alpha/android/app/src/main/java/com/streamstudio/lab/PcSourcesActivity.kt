@@ -17,6 +17,7 @@ class PcSourcesActivity : Activity() {
     private lateinit var summary: TextView
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
+    private lateinit var sceneButton: Button
     private var loading = false
     private var lastSources: List<PcSource> = emptyList()
     private var activeStreams: Map<String, PcActiveStream> = emptyMap()
@@ -64,7 +65,18 @@ class PcSourcesActivity : Activity() {
         }
         root.addView(refreshButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
-        ).apply { topMargin = dp(12); bottomMargin = dp(12) })
+        ).apply { topMargin = dp(12); bottomMargin = dp(8) })
+
+        sceneButton = Button(this).apply {
+            text = "Abrir escena"
+            isEnabled = false
+            setOnClickListener {
+                startActivity(android.content.Intent(this@PcSourcesActivity, SceneEditorActivity::class.java))
+            }
+        }
+        root.addView(sceneButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        ).apply { bottomMargin = dp(10) })
 
         summary = label("", 12f, Color.rgb(145, 154, 170))
         root.addView(summary)
@@ -103,6 +115,7 @@ class PcSourcesActivity : Activity() {
                     refreshButton.isEnabled = true
                     lastSources = catalog.sources
                     activeStreams = streams.associateBy { it.sourceId }
+                    updateSceneButton()
                     status.text = "Laptop conectada · control USB activo"
                     summary.text = buildString {
                         append(catalog.sources.size)
@@ -156,6 +169,7 @@ class PcSourcesActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     pendingActions.remove(source.id)
                     activeStreams = streams.associateBy { it.sourceId }
+                    updateSceneButton()
                     status.text = if (currentlyActive) {
                         "Fuente detenida"
                     } else {
@@ -170,11 +184,18 @@ class PcSourcesActivity : Activity() {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     pendingActions.remove(source.id)
                     activeStreams = streams.associateBy { it.sourceId }
+                    updateSceneButton()
                     status.text = "No se pudo " + (if (currentlyActive) "detener " else "iniciar ") + source.displayName
                     summary.text = error.message ?: "Comprueba el registro de captura en Windows."
                     renderSources()
                 }
             }
+        }
+    }
+
+    private fun updateSceneButton() {
+        sceneButton.isEnabled = activeStreams.values.any {
+            it.state == "active" && (it.kind == "window" || it.kind == "camera")
         }
     }
 
