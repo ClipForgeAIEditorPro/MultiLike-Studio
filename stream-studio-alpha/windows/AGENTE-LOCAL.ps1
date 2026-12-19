@@ -3,6 +3,8 @@ param([ValidateRange(1024,65535)][int]$Port = 8766)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'VideoEncoderCapability.psm1') -Force
+$videoEncoderStatus = Get-MultiLikeVideoEncoderStatus
 $activeStreams = @{}
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 
@@ -244,7 +246,7 @@ try {
             $response = @{ ok = $false; error = 'not_found' }
 
             if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
-                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback' }
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus }
             }
             elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
                 try {

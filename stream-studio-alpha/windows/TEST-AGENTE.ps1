@@ -28,6 +28,14 @@ try {
     if (-not $health -or -not $health.ok -or $health.apiVersion -ne 2) {
         throw 'The local agent health endpoint returned an invalid response.'
     }
+    if (-not $health.videoEncoder -or $health.videoEncoder.name -ne 'h264_qsv') {
+        throw 'The health endpoint must report the exact video encoder used by source publishers.'
+    }
+    if ($health.videoEncoder.available -isnot [bool] -or
+        [string]::IsNullOrWhiteSpace([string]$health.videoEncoder.reason) -or
+        [string]::IsNullOrWhiteSpace([string]$health.videoEncoder.message)) {
+        throw 'The Quick Sync diagnostic must always report availability, reason and a user-facing message.'
+    }
 
     $catalog = Invoke-RestMethod -Uri "http://127.0.0.1:$port/v1/sources" -TimeoutSec 10
     if ($catalog.schemaVersion -ne 2 -or $null -eq $catalog.sources -or $null -eq $catalog.diagnostics) {

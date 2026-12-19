@@ -45,11 +45,14 @@ internal object PcAgentClient {
     private const val BASE_URL = "http://127.0.0.1:8766"
 
     fun fetchSources(): PcSourceCatalog {
-        val health = request("GET", "/v1/health")
-        if (!health.contains("\"ok\":true") || !health.contains("\"apiVersion\":2")) {
+        val health = JSONObject(request("GET", "/v1/health"))
+        if (!health.optBoolean("ok", false) || health.optInt("apiVersion", -1) != 2) {
             throw IOException("El agente de la laptop no confirmó que está activo o usa otra versión.")
         }
-        return PcSourceCatalogParser.parse(request("GET", "/v1/sources"))
+        val videoEncoder = PcVideoEncoderStatusParser.parse(health.optJSONObject("videoEncoder"))
+        return PcSourceCatalogParser.parse(request("GET", "/v1/sources")).copy(
+            videoEncoder = videoEncoder
+        )
     }
 
     fun fetchStreams(): List<PcActiveStream> {

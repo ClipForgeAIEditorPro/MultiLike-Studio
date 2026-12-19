@@ -27,7 +27,8 @@ internal data class PcSourceCatalog(
     val windowsDetected: Int,
     val ffmpegAvailable: Boolean,
     val directShowStatus: String,
-    val systemAudioAvailable: Boolean
+    val systemAudioAvailable: Boolean,
+    val videoEncoder: PcVideoEncoderStatus = PcVideoEncoderStatusParser.parse(null)
 )
 
 internal object PcSourceCatalogParser {

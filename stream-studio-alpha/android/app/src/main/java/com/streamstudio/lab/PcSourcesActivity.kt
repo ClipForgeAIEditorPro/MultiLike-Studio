@@ -20,6 +20,7 @@ class PcSourcesActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var status: TextView
     private lateinit var summary: TextView
+    private lateinit var encoderStatus: TextView
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var sceneButton: Button
@@ -97,6 +98,12 @@ class PcSourcesActivity : Activity() {
 
         summary = label("", 12f, Color.rgb(145, 154, 170))
         root.addView(summary)
+        encoderStatus = label(
+            "Aceleración de vídeo: comprobando Intel Quick Sync…",
+            12f,
+            Color.rgb(145, 154, 170)
+        ).apply { setPadding(0, dp(5), 0, dp(8)) }
+        root.addView(encoderStatus)
 
         val scroll = ScrollView(this)
         sourceList = LinearLayout(this).apply {
@@ -134,6 +141,15 @@ class PcSourcesActivity : Activity() {
                     activeStreams = streams.associateBy { it.sourceId }
                     updateSceneButton()
                     status.text = "Laptop conectada · control USB activo"
+                    encoderStatus.text = if (catalog.videoEncoder.available) {
+                        "Aceleración de vídeo lista · Intel Quick Sync"
+                    } else {
+                        "Aceleración de vídeo no confirmada · " + catalog.videoEncoder.message
+                    }
+                    encoderStatus.setTextColor(
+                        if (catalog.videoEncoder.available) Color.rgb(91, 214, 159)
+                        else Color.rgb(245, 186, 80)
+                    )
                     summary.text = buildString {
                         append(catalog.sources.size)
                         append(" fuentes · ")
