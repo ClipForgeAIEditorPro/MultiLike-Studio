@@ -170,6 +170,16 @@ class SceneEditorActivity : Activity() {
                         ?: "Diagnóstico de emisión no disponible."
                     return
                 }
+                SceneBroadcastService.ACTION_DIAGNOSTICS_HISTORY_STARTED -> {
+                    exportDiagnosticsButton.isEnabled = false
+                    return
+                }
+                SceneBroadcastService.ACTION_DIAGNOSTICS_HISTORY_READY -> {
+                    val savedLog = File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH)
+                    exportDiagnosticsButton.isEnabled = !broadcastActive &&
+                        savedLog.exists() && savedLog.length() > 0L
+                    return
+                }
                 SceneBroadcastService.ACTION_PREVIEW_READY -> {
                     showComposedOutputPreview(
                         intent.getStringExtra(SceneBroadcastService.EXTRA_PREVIEW_PROFILE)
@@ -192,6 +202,7 @@ class SceneEditorActivity : Activity() {
             when {
                 message.startsWith("EN DIRECTO") -> {
                     broadcastActive = true
+                    exportDiagnosticsButton.isEnabled = false
                     startBroadcastButton.isEnabled = false
                     stopBroadcastButton.isEnabled = true
                     refreshButton.isEnabled = false
@@ -286,6 +297,8 @@ class SceneEditorActivity : Activity() {
         root.addView(pipelineHealth)
         exportDiagnosticsButton = Button(this).apply {
             text = "Compartir registro de prueba (hasta 60 min)"
+            val savedLog = File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH)
+            isEnabled = savedLog.exists() && savedLog.length() > 0L
             setOnClickListener { shareDiagnosticsHistory() }
         }
         root.addView(exportDiagnosticsButton, LinearLayout.LayoutParams(
@@ -2498,6 +2511,8 @@ class SceneEditorActivity : Activity() {
         val filter = IntentFilter().apply {
             addAction(SceneBroadcastService.ACTION_STATUS)
             addAction(SceneBroadcastService.ACTION_DIAGNOSTICS)
+            addAction(SceneBroadcastService.ACTION_DIAGNOSTICS_HISTORY_STARTED)
+            addAction(SceneBroadcastService.ACTION_DIAGNOSTICS_HISTORY_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_FAILED)
         }
@@ -2510,6 +2525,9 @@ class SceneEditorActivity : Activity() {
         statusReceiverRegistered = true
         broadcastActive = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
             .getBoolean("active", false)
+        val savedDiagnosticsLog = File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH)
+        exportDiagnosticsButton.isEnabled = !broadcastActive &&
+            savedDiagnosticsLog.exists() && savedDiagnosticsLog.length() > 0L
         if (broadcastActive) {
             val storedProfile = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
                 .getString(SceneBroadcastService.PREF_PREVIEW_PROFILE, SceneCanvasProfile.LANDSCAPE_16_9.id)

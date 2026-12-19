@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.view.Surface
 import java.io.File
+import java.util.concurrent.Executors
 import androidx.media3.common.util.UnstableApi
 import com.pedro.library.base.StreamBase
 import org.json.JSONObject
@@ -53,13 +54,19 @@ class SceneBroadcastService : Service() {
     private val diagnosticsHistory by lazy {
         SceneDiagnosticsHistoryStore(File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH))
     }
+    private val diagnosticsWriter = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "MultiLike-Diagnostics-IO").apply {
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+    private var diagnosticsSessionActive = false
 
     private val diagnosticsPoll = object : Runnable {
         override fun run() {
             val current = pipelineSet ?: return
             val snapshot = runCatching { current.diagnosticsSnapshot() }
                 .getOrElse { "Diagnóstico de emisión no disponible temporalmente." }
-            runCatching { diagnosticsHistory.append(System.currentTimeMillis(), snapshot) }
+            queueDiagnosticsSnapshot(System.currentTimeMillis(), snapshot)
             sendBroadcast(
                 Intent(ACTION_DIAGNOSTICS).apply {
                     setPackage(packageName)
@@ -158,7 +165,7 @@ class SceneBroadcastService : Service() {
         val destinations = parseBroadcastDestinations(destinationsJson, endpoint)
         val outputGroups = SceneOutputRoutingPolicy.groupDestinations(destinations)
         stopPipelineOnly()
-        runCatching { diagnosticsHistory.reset() }
+        beginDiagnosticsSession()
 
         val request = parseSceneRequest(configJson)
         val compositionsByProfile = request.canvasCompositions.associateBy { it.profile }
@@ -468,6 +475,62 @@ class SceneBroadcastService : Service() {
         pipelineSet?.updateLayer(sourceId, layout, profile)
     }
 
+    private fun beginDiagnosticsSession() {
+        diagnosticsSessionActive = true
+        sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_STARTED).apply {
+            setPackage(packageName)
+        })
+        val queued = runCatching {
+            diagnosticsWriter.execute {
+                runCatching { diagnosticsHistory.reset() }.onFailure {
+                    sendBroadcast(Intent(ACTION_DIAGNOSTICS).apply {
+                        setPackage(packageName)
+                        putExtra(
+                            EXTRA_DIAGNOSTICS,
+                            "No se pudo preparar el registro local de rendimiento."
+                        )
+                    })
+                }
+            }
+        }.isSuccess
+        if (!queued) {
+            diagnosticsSessionActive = false
+            sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
+                setPackage(packageName)
+            })
+        }
+    }
+
+    private fun queueDiagnosticsSnapshot(timestampMs: Long, snapshot: String) {
+        if (!diagnosticsSessionActive) return
+        runCatching {
+            diagnosticsWriter.execute {
+                runCatching { diagnosticsHistory.append(timestampMs, snapshot) }
+            }
+        }
+    }
+
+    /**
+     * Runs after the final queued sample. The pending file is promoted only
+     * after all writes complete, so the share button never exposes a partial log.
+     */
+    private fun finishDiagnosticsSession() {
+        if (!diagnosticsSessionActive) return
+        diagnosticsSessionActive = false
+        runCatching {
+            diagnosticsWriter.execute {
+                runCatching { diagnosticsHistory.complete() }
+                sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
+                    setPackage(packageName)
+                })
+            }
+        }.onFailure {
+            sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
+                setPackage(packageName)
+            })
+        }
+    }
+
     private fun stopPipelineOnly() {
         mainHandler.removeCallbacks(diagnosticsPoll)
         sendBroadcast(
@@ -489,6 +552,7 @@ class SceneBroadcastService : Service() {
         audioReceivers.clear()
         audioBus?.let { runCatching { it.close() } }
         audioBus = null
+        finishDiagnosticsSession()
     }
 
     private fun stopScene() {
@@ -591,6 +655,7 @@ class SceneBroadcastService : Service() {
 
     override fun onDestroy() {
         stopPipelineOnly()
+        diagnosticsWriter.shutdown()
         stopForegroundSession()
         markInactive()
         super.onDestroy()
@@ -607,6 +672,8 @@ class SceneBroadcastService : Service() {
         const val ACTION_PREVIEW_READY = "com.streamstudio.lab.scene.PREVIEW_READY"
         const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
         const val ACTION_DIAGNOSTICS = "com.streamstudio.lab.scene.DIAGNOSTICS"
+        const val ACTION_DIAGNOSTICS_HISTORY_STARTED = "com.streamstudio.lab.scene.DIAGNOSTICS_HISTORY_STARTED"
+        const val ACTION_DIAGNOSTICS_HISTORY_READY = "com.streamstudio.lab.scene.DIAGNOSTICS_HISTORY_READY"
         const val EXTRA_DIAGNOSTICS = "scene.diagnostics"
         const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"

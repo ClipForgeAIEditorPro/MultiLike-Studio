@@ -175,6 +175,8 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 ## Registro exportable de aceptación de rendimiento
 - El servicio conserva en almacenamiento privado de la app hasta 1.200 muestras cada 3 segundos (aproximadamente 60 minutos por sesión). El historial continúa acumulándose aunque la Activity salga de primer plano; el registro no contiene claves RTMP ni URLs de fuentes.
 - Un botón `Compartir registro de prueba` abre el selector de Android y comparte el historial como archivo de texto mediante FileProvider con permiso temporal de lectura; el registro largo no pasa por Binder ni por el portapapeles.
+- La escritura se ejecuta en una cola serial de baja prioridad, fuera del hilo principal del servicio. Cada muestra se añade en una sola operación de archivo; la aplicación no realiza escrituras periódicas de historial en el hilo que coordina la emisión.
+- Las muestras permanecen en un archivo privado `.pending` durante la sesión. Al detenerse, la cola termina las escrituras y publica el archivo final mediante movimiento atómico cuando el sistema de archivos lo permite; el botón de compartir solo se habilita cuando el registro final está disponible.
 - Cada nueva sesión comienza con un archivo de registro vacío. El historial está limitado a una sesión y no crece indefinidamente.
 - Las pruebas verifican límite de muestras, comienzo limpio de nueva sesión y respuesta cuando no hay una sesión registrada.
 - La recomendación de rendimiento indica explícitamente cuando no hay emisión activa, en lugar de declarar la carga estable sin salidas.
