@@ -16,7 +16,9 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
@@ -63,6 +65,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
     private val surfaceFilters = mutableListOf<SceneSurfaceLayer>()
     private val surfaceFiltersBySource = mutableMapOf<String, SceneSurfaceLayer>()
+    private val cropTransformationsBySource = mutableMapOf<String, SceneCropTransformation>()
     private var outputPreviewSurface: Surface? = null
     private var outputPreviewAttached = false
     private var previewAttachGeneration = 0
@@ -406,7 +409,12 @@ class SceneBroadcastService : Service(), ConnectChecker {
                     visible = item.optBoolean("visible", true),
                     opacity = item.optDouble("opacity", 1.0).toFloat()
                         .takeIf { it.isFinite() } ?: 1f,
-                    rotationDegrees = item.optInt("rotationDegrees", 0)
+                    rotationDegrees = item.optInt("rotationDegrees", 0),
+                    crop = SceneCropState(
+                        zoom = item.optDouble("cropZoom", 1.0).toFloat(),
+                        panX = item.optDouble("cropPanX", 0.0).toFloat(),
+                        panY = item.optDouble("cropPanY", 0.0).toFloat()
+                    )
                 )
             )
             videos += VideoInput(
@@ -447,6 +455,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
         outputWidth: Int,
         outputHeight: Int
     ) {
+        val cropTransformation = SceneCropTransformation(input.layout.crop)
+        cropTransformationsBySource[input.sourceId] = cropTransformation
         lateinit var filter: SceneSurfaceLayer
         filter = SceneSurfaceLayer { surfaceTexture ->
             mainHandler.post {
@@ -471,7 +481,9 @@ class SceneBroadcastService : Service(), ConnectChecker {
                             .buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                             .build()
+                        created.setVideoEffects(listOf(cropTransformation))
                         created.setVideoSurface(surface)
+                        signalVideoOutputResolution(created, outputWidth, outputHeight)
                         // ADB reverse carries the RTSP control/data path over the USB tunnel.
                         // Force interleaved RTP over TCP so broadcast does not depend on UDP
                         // forwarding through the USB tunnel.
@@ -491,6 +503,9 @@ class SceneBroadcastService : Service(), ConnectChecker {
                             videoPlayers.remove(failedPlayer)
                             runCatching { failedPlayer.release() }
                         }
+                        if (cropTransformationsBySource[input.sourceId] === cropTransformation) {
+                            cropTransformationsBySource.remove(input.sourceId)
+                        }
                         throw error
                     }
                 }.onFailure {
@@ -508,6 +523,22 @@ class SceneBroadcastService : Service(), ConnectChecker {
         current.getGlInterface().addFilter(filter.render)
     }
 
+    /**
+     * Media3 requires the direct Surface output size to be sent to its video
+     * renderer after setVideoEffects(). Cropping preserves these dimensions.
+     */
+    private fun signalVideoOutputResolution(player: ExoPlayer, width: Int, height: Int) {
+        val outputSize = Size(width.coerceAtLeast(1), height.coerceAtLeast(1))
+        for (index in 0 until player.rendererCount) {
+            if (player.getRendererType(index) == C.TRACK_TYPE_VIDEO) {
+                player.createMessage(player.getRenderer(index))
+                    .setType(Renderer.MSG_SET_VIDEO_OUTPUT_RESOLUTION)
+                    .setPayload(outputSize)
+                    .send()
+            }
+        }
+    }
+
     private fun updateLiveVideoLayer(intent: Intent) {
         val current = stream ?: return
         if (!current.isStreaming) return
@@ -521,6 +552,11 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val visible = intent.getBooleanExtra(EXTRA_LAYER_VISIBLE, true)
         val opacity = intent.getFloatExtra(EXTRA_LAYER_OPACITY, 1f)
         val rotationDegrees = intent.getIntExtra(EXTRA_LAYER_ROTATION, 0)
+        val crop = SceneCropState(
+            zoom = intent.getFloatExtra(EXTRA_LAYER_CROP_ZOOM, 1f),
+            panX = intent.getFloatExtra(EXTRA_LAYER_CROP_PAN_X, 0f),
+            panY = intent.getFloatExtra(EXTRA_LAYER_CROP_PAN_Y, 0f)
+        )
         if (!x.isFinite() || !y.isFinite() || !width.isFinite() || !opacity.isFinite()) return
 
         val filter = surfaceFiltersBySource[sourceId] ?: return
@@ -529,7 +565,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 x = x, y = y, width = width, z = 0,
                 visible = visible,
                 opacity = opacity,
-                rotationDegrees = rotationDegrees
+                rotationDegrees = rotationDegrees,
+                crop = crop
             )
         )
         val transform = SceneLayoutPolicy.spriteTransform(layout)
@@ -539,6 +576,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         filter.setPosition(transform.positionX * 100f, transform.positionY * 100f)
         filter.setRotation(transform.rotationDegrees)
         filter.setAlpha(SceneLayerVisibilityPolicy.alpha(layout.visible, layout.opacity))
+        cropTransformationsBySource[sourceId]?.update(layout.crop)
     }
 
     private fun configureRtmpClient(current: RtmpStream) {
@@ -565,6 +603,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         audioReceivers.clear()
         surfaceFilters.clear()
         surfaceFiltersBySource.clear()
+        cropTransformationsBySource.clear()
         multiDestinationAdapter?.let { adapter -> runCatching { adapter.release() } }
         multiDestinationAdapter = null
         if (stream != null && stream !is MultiStream) {
@@ -762,6 +801,9 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_LAYER_VISIBLE = "scene.layer.visible"
         const val EXTRA_LAYER_OPACITY = "scene.layer.opacity"
         const val EXTRA_LAYER_ROTATION = "scene.layer.rotation"
+        const val EXTRA_LAYER_CROP_ZOOM = "scene.layer.crop.zoom"
+        const val EXTRA_LAYER_CROP_PAN_X = "scene.layer.crop.pan_x"
+        const val EXTRA_LAYER_CROP_PAN_Y = "scene.layer.crop.pan_y"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"

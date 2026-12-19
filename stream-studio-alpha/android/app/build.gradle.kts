@@ -20,6 +20,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-rtsp:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("androidx.media3:media3-effect:1.5.1")
     implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

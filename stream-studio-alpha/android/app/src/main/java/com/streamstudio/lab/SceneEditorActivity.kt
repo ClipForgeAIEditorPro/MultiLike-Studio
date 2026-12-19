@@ -47,6 +47,7 @@ class SceneEditorActivity : Activity() {
         val playerView: PlayerView,
         var player: ExoPlayer?,
         val layout: SceneLayerLayout,
+        val cropTransformation: SceneCropTransformation,
         val stateLabel: TextView
     )
 
@@ -78,6 +79,13 @@ class SceneEditorActivity : Activity() {
     private lateinit var opacitySeekBar: SeekBar
     private lateinit var rotationLabel: TextView
     private lateinit var rotateLayerButton: Button
+    private lateinit var cropSummaryLabel: TextView
+    private lateinit var cropZoomSeekBar: SeekBar
+    private lateinit var cropPanXSeekBar: SeekBar
+    private lateinit var cropPanYSeekBar: SeekBar
+    private lateinit var resetCropButton: Button
+    private var bindingCropControls = false
+    private var cropGestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var bindingOpacityControl = false
     private var opacityGestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var selectedLayerId: String? = null
@@ -353,6 +361,38 @@ class SceneEditorActivity : Activity() {
         root.addView(opacityBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
         ).apply { topMargin = dp(2) })
+
+        val cropHeader = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        cropSummaryLabel = label("Encuadre: 1.0× · X 0 · Y 0", 11f, Color.rgb(170, 177, 190))
+        resetCropButton = Button(this).apply {
+            text = "Restablecer"
+            isEnabled = false
+            setOnClickListener { resetSelectedLayerCrop() }
+        }
+        cropHeader.addView(cropSummaryLabel, LinearLayout.LayoutParams(0, dp(34), 1f))
+        cropHeader.addView(
+            resetCropButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
+        )
+        root.addView(cropHeader, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(34)
+        ).apply { topMargin = dp(3) })
+
+        cropZoomSeekBar = createCropSeekBar(200, 0)
+        cropPanXSeekBar = createCropSeekBar(200, 100)
+        cropPanYSeekBar = createCropSeekBar(200, 100)
+        root.addView(cropControlRow("Zoom", cropZoomSeekBar), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(32)
+        ))
+        root.addView(cropControlRow("Pan X", cropPanXSeekBar), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(32)
+        ))
+        root.addView(cropControlRow("Pan Y", cropPanYSeekBar), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(32)
+        ))
 
         canvas = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -729,6 +769,9 @@ class SceneEditorActivity : Activity() {
                 .put("visible", layout.visible)
                 .put("opacity", layout.opacity)
                 .put("rotationDegrees", layout.rotationDegrees)
+                .put("cropZoom", layout.crop.zoom)
+                .put("cropPanX", layout.crop.panX)
+                .put("cropPanY", layout.crop.panY)
         }
         if (videoInputs.isEmpty()) {
             status.text = "Activa al menos el juego o la webcam antes de emitir."
@@ -1047,6 +1090,8 @@ class SceneEditorActivity : Activity() {
                     .build()
             )
             .build()
+        val cropTransformation = SceneCropTransformation(layout.crop)
+        player.setVideoEffects(listOf(cropTransformation))
         player.volume = 0f
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
@@ -1078,7 +1123,7 @@ class SceneEditorActivity : Activity() {
         player.playWhenReady = true
 
         frame.tag = layout
-        val layer = VideoLayer(stream, frame, playerView, player, layout, stateLabel)
+        val layer = VideoLayer(stream, frame, playerView, player, layout, cropTransformation, stateLabel)
         layers.add(layer)
         canvas.addView(frame)
         applyLayerLayout(frame, layout)
@@ -1220,7 +1265,12 @@ class SceneEditorActivity : Activity() {
             !::opacityLabel.isInitialized ||
             !::opacitySeekBar.isInitialized ||
             !::rotationLabel.isInitialized ||
-            !::rotateLayerButton.isInitialized) return
+            !::rotateLayerButton.isInitialized ||
+            !::cropSummaryLabel.isInitialized ||
+            !::cropZoomSeekBar.isInitialized ||
+            !::cropPanXSeekBar.isInitialized ||
+            !::cropPanYSeekBar.isInitialized ||
+            !::resetCropButton.isInitialized) return
         val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
         if (selected == null) {
             selectedLayerLabel.text = "Capa: toca una señal para seleccionarla"
@@ -1235,6 +1285,16 @@ class SceneEditorActivity : Activity() {
             bindingOpacityControl = false
             rotationLabel.text = "Giro: —"
             rotateLayerButton.isEnabled = false
+            bindingCropControls = true
+            cropSummaryLabel.text = "Encuadre: —"
+            cropZoomSeekBar.progress = 0
+            cropPanXSeekBar.progress = 100
+            cropPanYSeekBar.progress = 100
+            cropZoomSeekBar.isEnabled = false
+            cropPanXSeekBar.isEnabled = false
+            cropPanYSeekBar.isEnabled = false
+            resetCropButton.isEnabled = false
+            bindingCropControls = false
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
@@ -1250,6 +1310,112 @@ class SceneEditorActivity : Activity() {
         bindingOpacityControl = false
         rotationLabel.text = "Giro: ${layout.rotationDegrees}°"
         rotateLayerButton.isEnabled = !layout.locked
+        bindCropControls(layout)
+    }
+
+    private fun bindCropControls(layout: SceneLayerLayout) {
+        val crop = SceneCropPolicy.clamp(layout.crop)
+        bindingCropControls = true
+        cropZoomSeekBar.progress = ((crop.zoom - 1f) * 100f).roundToInt().coerceIn(0, 200)
+        cropPanXSeekBar.progress = (100f + crop.panX * 100f).roundToInt().coerceIn(0, 200)
+        cropPanYSeekBar.progress = (100f + crop.panY * 100f).roundToInt().coerceIn(0, 200)
+        val enabled = !layout.locked
+        cropZoomSeekBar.isEnabled = enabled
+        cropPanXSeekBar.isEnabled = enabled && crop.zoom > 1f
+        cropPanYSeekBar.isEnabled = enabled && crop.zoom > 1f
+        resetCropButton.isEnabled = enabled && crop != SceneCropPolicy.DEFAULT
+        updateCropSummary(crop)
+        bindingCropControls = false
+    }
+
+    private fun createCropSeekBar(maximum: Int, initialProgress: Int): SeekBar {
+        return SeekBar(this).apply {
+            max = maximum
+            progress = initialProgress
+            isEnabled = false
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: SeekBar) {
+                    if (cropGestureStartSnapshot == null) {
+                        cropGestureStartSnapshot = captureLayoutSnapshot()
+                    }
+                }
+
+                override fun onProgressChanged(
+                    seekBar: SeekBar,
+                    progress: Int,
+                    fromUser: Boolean
+                ) {
+                    if (fromUser && !bindingCropControls) updateSelectedCropFromControls()
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar) {
+                    commitCropGesture()
+                }
+            })
+        }
+    }
+
+    private fun cropControlRow(title: String, seekBar: SeekBar): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(label(title, 10f, Color.rgb(170, 177, 190)),
+                LinearLayout.LayoutParams(dp(58), dp(32)))
+            addView(seekBar, LinearLayout.LayoutParams(0, dp(32), 1f))
+        }
+
+    private fun updateCropSummary(cropInput: SceneCropState) {
+        val crop = SceneCropPolicy.clamp(cropInput)
+        cropSummaryLabel.text = "Encuadre: ${"%.1f".format(java.util.Locale.US, crop.zoom)}× · X ${(crop.panX * 100).roundToInt()} · Y ${(crop.panY * 100).roundToInt()}"
+    }
+
+    private fun updateSelectedCropFromControls() {
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId } ?: return
+        val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        if (current.locked) return
+        val crop = SceneCropPolicy.clamp(
+            SceneCropState(
+                zoom = 1f + cropZoomSeekBar.progress.coerceIn(0, 200) / 100f,
+                panX = (cropPanXSeekBar.progress.coerceIn(0, 200) - 100) / 100f,
+                panY = (cropPanYSeekBar.progress.coerceIn(0, 200) - 100) / 100f
+            )
+        )
+        val updated = SceneLayoutPolicy.clamp(current.copy(crop = crop))
+        selected.frame.tag = updated
+        selected.cropTransformation.update(updated.crop)
+        bindCropControls(updated)
+        if (broadcastActive) {
+            queueLiveLayerLayoutUpdate(selected, updated)
+            updateLiveLayerChrome()
+        }
+    }
+
+    private fun commitCropGesture() {
+        val before = cropGestureStartSnapshot ?: return
+        cropGestureStartSnapshot = null
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+        flushPendingLiveLayerUpdates()
+    }
+
+    private fun resetSelectedLayerCrop() {
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId } ?: return
+        val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        if (current.locked || current.crop == SceneCropPolicy.DEFAULT) return
+        val before = captureLayoutSnapshot()
+        val updated = SceneLayoutPolicy.clamp(current.copy(crop = SceneCropPolicy.DEFAULT))
+        selected.frame.tag = updated
+        selected.cropTransformation.update(updated.crop)
+        bindCropControls(updated)
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+        if (broadcastActive) {
+            queueLiveLayerLayoutUpdate(selected, updated)
+            flushPendingLiveLayerUpdates()
+            updateLiveLayerChrome()
+        }
     }
 
     private fun rotateSelectedLayer() {
@@ -1340,6 +1506,7 @@ class SceneEditorActivity : Activity() {
             layer.frame.tag = layout
             applyLayerLayout(layer.frame, layout)
             applyLayerVisibility(layer, layout)
+            layer.cropTransformation.update(layout.crop)
         }
 
         val orderedLayers = layers.sortedBy { layer ->
@@ -1412,6 +1579,9 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_LAYER_VISIBLE, layout.visible)
             putExtra(SceneBroadcastService.EXTRA_LAYER_OPACITY, layout.opacity)
             putExtra(SceneBroadcastService.EXTRA_LAYER_ROTATION, layout.rotationDegrees)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_CROP_ZOOM, layout.crop.zoom)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_CROP_PAN_X, layout.crop.panX)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_CROP_PAN_Y, layout.crop.panY)
         }
         runCatching { startService(intent) }
     }
@@ -1462,7 +1632,12 @@ class SceneEditorActivity : Activity() {
             locked = item.optBoolean("locked", false),
             visible = item.optBoolean("visible", true),
             opacity = item.optDouble("opacity", 1.0).toFloat(),
-            rotationDegrees = item.optInt("rotationDegrees", 0)
+            rotationDegrees = item.optInt("rotationDegrees", 0),
+            crop = SceneCropState(
+                zoom = item.optDouble("cropZoom", 1.0).toFloat(),
+                panX = item.optDouble("cropPanX", 0.0).toFloat(),
+                panY = item.optDouble("cropPanY", 0.0).toFloat()
+            )
         )
     }
 
@@ -1481,7 +1656,10 @@ class SceneEditorActivity : Activity() {
                 .put("locked", layout.locked)
                 .put("visible", layout.visible)
                 .put("opacity", layout.opacity)
-                .put("rotationDegrees", layout.rotationDegrees))
+                .put("rotationDegrees", layout.rotationDegrees)
+                .put("cropZoom", layout.crop.zoom)
+                .put("cropPanX", layout.crop.panX)
+                .put("cropPanY", layout.crop.panY))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }

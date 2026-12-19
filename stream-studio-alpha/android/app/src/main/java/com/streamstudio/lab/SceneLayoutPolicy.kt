@@ -1,5 +1,53 @@
 package com.streamstudio.lab
 
+internal data class SceneCropState(
+    val zoom: Float = 1f,
+    val panX: Float = 0f,
+    val panY: Float = 0f
+)
+
+internal data class SceneCropWindow(
+    val left: Float,
+    val right: Float,
+    val bottom: Float,
+    val top: Float
+)
+
+/**
+ * Per-source crop geometry in normalized device coordinates.
+ * Positive panY moves the sampled window down the source image.
+ */
+internal object SceneCropPolicy {
+    val DEFAULT = SceneCropState()
+    const val MIN_ZOOM = 1f
+    const val MAX_ZOOM = 3f
+
+    fun clamp(input: SceneCropState): SceneCropState {
+        val zoom = (if (input.zoom.isFinite()) input.zoom else MIN_ZOOM)
+            .coerceIn(MIN_ZOOM, MAX_ZOOM)
+        if (zoom <= MIN_ZOOM) return DEFAULT
+        return SceneCropState(
+            zoom = zoom,
+            panX = (if (input.panX.isFinite()) input.panX else 0f).coerceIn(-1f, 1f),
+            panY = (if (input.panY.isFinite()) input.panY else 0f).coerceIn(-1f, 1f)
+        )
+    }
+
+    fun window(input: SceneCropState): SceneCropWindow {
+        val safe = clamp(input)
+        val halfExtent = 1f / safe.zoom
+        val panTravel = 1f - halfExtent
+        val centerX = safe.panX * panTravel
+        val centerY = -safe.panY * panTravel
+        return SceneCropWindow(
+            left = centerX - halfExtent,
+            right = centerX + halfExtent,
+            bottom = centerY - halfExtent,
+            top = centerY + halfExtent
+        )
+    }
+}
+
 internal data class SceneLayerLayout(
     val x: Float,
     val y: Float,
@@ -8,7 +56,8 @@ internal data class SceneLayerLayout(
     val locked: Boolean = false,
     val visible: Boolean = true,
     val opacity: Float = 1f,
-    val rotationDegrees: Int = 0
+    val rotationDegrees: Int = 0,
+    val crop: SceneCropState = SceneCropPolicy.DEFAULT
 )
 
 internal data class SceneLayerBounds(val width: Float, val height: Float)
@@ -56,7 +105,8 @@ internal object SceneLayoutPolicy {
             width = width,
             z = layout.z.coerceAtLeast(0),
             opacity = if (layout.opacity.isFinite()) layout.opacity.coerceIn(0f, 1f) else 1f,
-            rotationDegrees = rotation
+            rotationDegrees = rotation,
+            crop = SceneCropPolicy.clamp(layout.crop)
         )
     }
 
