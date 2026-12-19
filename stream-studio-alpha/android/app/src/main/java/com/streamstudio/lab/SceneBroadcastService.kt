@@ -25,7 +25,6 @@ import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.library.util.streamclient.RtmpStreamClient
 import org.json.JSONObject
-import java.net.URI
 
 @UnstableApi
 class SceneBroadcastService : Service(), ConnectChecker {
@@ -144,8 +143,14 @@ class SceneBroadcastService : Service(), ConnectChecker {
         previewWidth: Int,
         previewHeight: Int
     ) {
-        require(endpoint.startsWith("rtmp://") || endpoint.startsWith("rtmps://"))
-        require(endpoint.none { it.isWhitespace() } && runCatching { URI(endpoint) }.getOrNull()?.host != null)
+        // Keep destination validation independent from the encoder implementation.
+        // The endpoint can contain a private stream key; never include it in logs/status.
+        val primaryDestination = BroadcastDestination(
+            id = "primary",
+            displayName = "Destino principal",
+            endpoint = endpoint
+        )
+        BroadcastDestinationPolicy.validate(listOf(primaryDestination))
         stopPipelineOnly()
 
         val request = parseSceneRequest(configJson)
@@ -199,7 +204,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         }
 
         publishStatus("Enviando escena al servidor RTMP…")
-        current.startStream(endpoint)
+        current.startStream(primaryDestination.endpoint)
         if (previewSurface != null) {
             attachOutputPreview(previewSurface, previewWidth, previewHeight)
         }
