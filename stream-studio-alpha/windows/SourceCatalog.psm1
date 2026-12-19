@@ -37,51 +37,41 @@ function ConvertFrom-MultiLikeDshowListing {
         $deviceName = $null
         $kind = $currentKind
 
-        if ($line -match '"(?<name>[^"]+)"\s*\((?<type>video|audio)\)') {
+        if ($line -match '"(?<name>[^"]+)"\s+\((?<type>video|audio)\)') {
             $deviceName = $Matches['name'].Trim()
-            $kind = if ($Matches['type'] -eq 'video') { 'camera' } else { 'microphone' }
+            if ($Matches['type'] -eq 'video') {
+                $kind = 'camera'
+            }
+            else {
+                $kind = 'microphone'
+            }
         }
-        elseif ($currentKind -and $line -notmatch 'Alternative name' -and $line -match '"(?<name>[^"]+)"\s*
-            $deviceName = $Matches['name'].Trim()
-        }
-
-        if ([string]::IsNullOrWhiteSpace($deviceName) -or -not $kind) { continue }
-
-        $mediaType = if ($kind -eq 'camera') { 'video' } else { 'audio' }
-        $displayPrefix = if ($kind -eq 'camera') { 'Cámara' } else { 'Micrófono' }
-        $identity = "$kind|dshow|$deviceName"
-        if ($seen.ContainsKey($identity)) { continue }
-        $seen[$identity] = $true
-
-        $sources.Add([ordered]@{
-            id = Get-MultiLikeStableSourceId -Identity $identity
-            kind = $kind
-            mediaType = $mediaType
-            displayName = "$displayPrefix · $deviceName"
-            deviceName = $deviceName
-            backend = 'dshow'
-            availability = 'detected'
-        })
-    }
-
-    return $sources.ToArray()
-}
-
-Export-ModuleMember -Function Get-MultiLikeStableSourceId, ConvertFrom-MultiLikeDshowListing
-) {
-            $deviceName = $Matches['name'].Trim()
+        elseif ($currentKind -and $line -notmatch 'Alternative name') {
+            $firstQuote = $line.IndexOf('"')
+            $lastQuote = $line.LastIndexOf('"')
+            if ($firstQuote -ge 0 -and $lastQuote -gt $firstQuote) {
+                $deviceName = $line.Substring($firstQuote + 1, $lastQuote - $firstQuote - 1).Trim()
+            }
         }
 
         if ([string]::IsNullOrWhiteSpace($deviceName) -or -not $kind) { continue }
 
-        $mediaType = if ($kind -eq 'camera') { 'video' } else { 'audio' }
-        $displayPrefix = if ($kind -eq 'camera') { 'Cámara' } else { 'Micrófono' }
+        if ($kind -eq 'camera') {
+            $mediaType = 'video'
+            $displayPrefix = 'Cámara'
+        }
+        else {
+            $mediaType = 'audio'
+            $displayPrefix = 'Micrófono'
+        }
+
         $identity = "$kind|dshow|$deviceName"
         if ($seen.ContainsKey($identity)) { continue }
         $seen[$identity] = $true
 
+        $sourceId = Get-MultiLikeStableSourceId -Identity $identity
         $sources.Add([ordered]@{
-            id = Get-MultiLikeStableSourceId -Identity $identity
+            id = $sourceId
             kind = $kind
             mediaType = $mediaType
             displayName = "$displayPrefix · $deviceName"
