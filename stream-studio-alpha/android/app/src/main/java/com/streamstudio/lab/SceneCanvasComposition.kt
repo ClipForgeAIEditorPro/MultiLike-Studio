@@ -44,7 +44,8 @@ internal object SceneCanvasCropPolicy {
     fun geometry(
         sourceAspectRatio: Float,
         frameAspectRatio: Float,
-        crop: SceneCropState = SceneCropPolicy.DEFAULT
+        crop: SceneCropState = SceneCropPolicy.DEFAULT,
+        rotationDegrees: Int = 0
     ): SceneCanvasCropGeometry {
         require(sourceAspectRatio.isFinite() && sourceAspectRatio in 0.25f..4f) {
             "Source aspect ratio is not supported."
@@ -52,9 +53,15 @@ internal object SceneCanvasCropPolicy {
         require(frameAspectRatio.isFinite() && frameAspectRatio in 0.25f..4f) {
             "Canvas frame aspect ratio is not supported."
         }
+        val rotation = SceneLayoutPolicy.normalizeRotation(rotationDegrees)
+        val sourceFrameAspectRatio = if (rotation == 90 || rotation == 270) {
+            1f / frameAspectRatio
+        } else {
+            frameAspectRatio
+        }
         val safeCrop = SceneCropPolicy.clamp(crop)
-        val baseScaleX = max(1f, sourceAspectRatio / frameAspectRatio)
-        val baseScaleY = max(1f, frameAspectRatio / sourceAspectRatio)
+        val baseScaleX = max(1f, sourceAspectRatio / sourceFrameAspectRatio)
+        val baseScaleY = max(1f, sourceFrameAspectRatio / sourceAspectRatio)
         val scaleX = baseScaleX * safeCrop.zoom
         val scaleY = baseScaleY * safeCrop.zoom
         val remainingPanX = (1f / baseScaleX) - (1f / scaleX)

@@ -315,6 +315,19 @@ internal object ScenePresetStore {
         return SceneCanvasCompositionPolicy.clamp(saved.copy(layers = complete))
     }
 
+    fun encodeCanvasCompositionsJson(
+        compositions: List<SceneCanvasComposition>
+    ): String {
+        require(compositions.size == SceneCanvasProfile.entries.size)
+        require(compositions.map { it.profile }.toSet() == SceneCanvasProfile.entries.toSet())
+        val items = JSONArray()
+        compositions.forEach { items.put(encodeCanvasComposition(it)) }
+        return items.toString()
+    }
+
+    fun decodeCanvasCompositionsJson(raw: String): List<SceneCanvasComposition> =
+        decodeCanvasCompositions(JSONArray(raw))
+
     private fun encodeCanvasComposition(composition: SceneCanvasComposition): JSONObject {
         val safe = SceneCanvasCompositionPolicy.clamp(composition)
         val layers = JSONArray()

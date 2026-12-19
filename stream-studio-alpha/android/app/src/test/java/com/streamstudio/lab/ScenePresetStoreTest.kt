@@ -319,6 +319,31 @@ class ScenePresetStoreTest {
     }
 
     @Test
+    fun cropGeometryAccountsForRotationBeforeFillingTheCanvasFrame() {
+        val unrotated = SceneCanvasCropPolicy.geometry(
+            sourceAspectRatio = 16f / 9f,
+            frameAspectRatio = 9f / 16f
+        )
+        val rotated = SceneCanvasCropPolicy.geometry(
+            sourceAspectRatio = 16f / 9f,
+            frameAspectRatio = 9f / 16f,
+            rotationDegrees = 90
+        )
+        assertEquals(256f / 81f, unrotated.scaleX, 0.0001f)
+        assertEquals(1f, unrotated.scaleY, 0f)
+        assertEquals(1f, rotated.scaleX, 0f)
+        assertEquals(1f, rotated.scaleY, 0f)
+    }
+
+    @Test
+    fun canvasCompositionCodecRoundTripsBothProfiles() {
+        val preset = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val encoded = ScenePresetStore.encodeCanvasCompositionsJson(preset.canvasCompositions)
+        val decoded = ScenePresetStore.decodeCanvasCompositionsJson(encoded)
+        assertEquals(preset.canvasCompositions, decoded)
+    }
+
+    @Test
     fun resolveCanvasLayoutsPrefersExactSourceAndUsesOnlyUniqueKindFallback() {
         val stored = ScenePresetStore.upsert(emptyList(), preset()).single()
         val portrait = stored.canvasCompositions.single {
