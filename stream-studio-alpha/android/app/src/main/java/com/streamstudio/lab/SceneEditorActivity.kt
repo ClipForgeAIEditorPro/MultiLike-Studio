@@ -556,6 +556,13 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun ensureBroadcastPreviewView() {
+        if (broadcastPreviewView?.parent == null && broadcastPreviewView != null) {
+            broadcastPreviewView?.surfaceTextureListener = null
+            broadcastPreviewView = null
+            broadcastPreviewSurface?.release()
+            broadcastPreviewSurface = null
+            outputPreviewAttachRequested = false
+        }
         if (broadcastPreviewView == null) {
             val preview = TextureView(this).apply {
                 alpha = 0f
@@ -916,6 +923,9 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun releaseLayers() {
+        if (broadcastPreviewView != null) {
+            removeBroadcastPreviewView(sendDetach = broadcastActive)
+        }
         layers.forEach { layer ->
             layer.player.stop()
             layer.player.release()

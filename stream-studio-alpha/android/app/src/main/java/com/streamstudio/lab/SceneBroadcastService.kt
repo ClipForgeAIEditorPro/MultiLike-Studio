@@ -271,12 +271,14 @@ class SceneBroadcastService : Service(), ConnectChecker {
     }
 
     private fun sendPreviewReady() {
+        publishStatus("Monitor compuesto listo; conectando la emisión…")
         sendBroadcast(
             Intent(ACTION_PREVIEW_READY).apply { setPackage(packageName) }
         )
     }
 
     private fun sendPreviewFailure() {
+        publishStatus("No se pudo mostrar el monitor compuesto; la emisión puede continuar.")
         sendBroadcast(
             Intent(ACTION_PREVIEW_FAILED).apply { setPackage(packageName) }
         )
