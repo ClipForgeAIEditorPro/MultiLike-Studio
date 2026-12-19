@@ -3,6 +3,7 @@ package com.streamstudio.lab
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.LinearLayout
@@ -17,6 +18,9 @@ class PcSourcesActivity : Activity() {
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
     private var loading = false
+    private var lastSources: List<PcSource> = emptyList()
+    private var activeStreams: Map<String, PcActiveStream> = emptyMap()
+    private val pendingActions = mutableSetOf<String>()
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -44,7 +48,7 @@ class PcSourcesActivity : Activity() {
         root.addView(label("FUENTES DE TU LAPTOP", 13f, Color.rgb(72, 207, 231)))
         root.addView(label("Control desde el celular", 25f))
         root.addView(label(
-            "La laptop aporta el juego, la cámara y el audio. Esta pantalla consulta el inventario por USB.",
+            "El juego, la webcam y el audio permanecen en la laptop. Desde aquí puedes activar cada flujo por separado.",
             14f,
             Color.rgb(170, 177, 190)
         ).apply {
@@ -55,7 +59,7 @@ class PcSourcesActivity : Activity() {
         root.addView(status)
 
         refreshButton = Button(this).apply {
-            text = "Actualizar fuentes"
+            text = "Actualizar fuentes y estados"
             setOnClickListener { refreshSources() }
         }
         root.addView(refreshButton, LinearLayout.LayoutParams(
@@ -75,7 +79,7 @@ class PcSourcesActivity : Activity() {
         ))
 
         root.addView(label(
-            "Por ahora se muestran las fuentes detectadas. El inicio de captura y las vistas previas independientes se conectarán en el siguiente bloque.",
+            "Cada fuente publica su propio flujo RTSP por USB. La vista previa multicapa, el orden de capas y la mezcla final se conectarán al compositor del estudio en la siguiente etapa.",
             12f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(12), 0, 0) })
@@ -87,26 +91,31 @@ class PcSourcesActivity : Activity() {
         if (loading) return
         loading = true
         refreshButton.isEnabled = false
-        status.text = "Consultando la laptop por USB…"
+        status.text = "Consultando fuentes y capturas de la laptop…"
 
         worker.execute {
             try {
                 val catalog = PcAgentClient.fetchSources()
+                val streams = PcAgentClient.fetchStreams()
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     loading = false
                     refreshButton.isEnabled = true
-                    status.text = "Laptop conectada · catálogo actualizado"
+                    lastSources = catalog.sources
+                    activeStreams = streams.associateBy { it.sourceId }
+                    status.text = "Laptop conectada · control USB activo"
                     summary.text = buildString {
                         append(catalog.sources.size)
-                        append(" fuentes detectadas · ")
+                        append(" fuentes · ")
                         append(catalog.windowsDetected)
-                        append(" ventanas · DirectShow: ")
+                        append(" ventanas · ")
+                        append(streams.count { it.state == "active" })
+                        append(" capturas activas · DirectShow: ")
                         append(catalog.directShowStatus)
-                        append(" · Audio del sistema: ")
+                        append(" · Audio sistema: ")
                         append(if (catalog.systemAudioAvailable) "disponible" else "no instalado")
                     }
-                    renderSources(catalog.sources)
+                    renderSources()
                 }
             } catch (error: Exception) {
                 runOnUiThread {
@@ -117,7 +126,7 @@ class PcSourcesActivity : Activity() {
                     summary.text = error.message ?: "Error de conexión."
                     sourceList.removeAllViews()
                     sourceList.addView(label(
-                        "Conecta el teléfono por USB, autoriza la depuración y ejecuta INICIAR-SERVIDOR-LOCAL.cmd en Windows. Después pulsa Actualizar fuentes.",
+                        "Conecta el teléfono por USB, autoriza la depuración y ejecuta INICIAR-SERVIDOR-LOCAL.cmd en Windows. Después pulsa Actualizar fuentes y estados.",
                         14f,
                         Color.rgb(225, 229, 236)
                     ).apply { setPadding(0, dp(12), 0, dp(12)) })
@@ -126,9 +135,52 @@ class PcSourcesActivity : Activity() {
         }
     }
 
-    private fun renderSources(sources: List<PcSource>) {
+    private fun performSourceAction(source: PcSource, currentlyActive: Boolean) {
+        if (!pendingActions.add(source.id)) return
+        status.text = if (currentlyActive) {
+            "Deteniendo " + source.displayName + "…"
+        } else {
+            "Iniciando " + source.displayName + "…"
+        }
+        renderSources()
+
+        worker.execute {
+            try {
+                if (currentlyActive) {
+                    PcAgentClient.stopSource(source.id)
+                } else {
+                    PcAgentClient.startSource(source.id)
+                }
+                val streams = PcAgentClient.fetchStreams()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    pendingActions.remove(source.id)
+                    activeStreams = streams.associateBy { it.sourceId }
+                    status.text = if (currentlyActive) {
+                        "Fuente detenida"
+                    } else {
+                        "Captura iniciada · flujo independiente en la laptop"
+                    }
+                    summary.text = streams.count { it.state == "active" }.toString() + " capturas activas"
+                    renderSources()
+                }
+            } catch (error: Exception) {
+                val streams = runCatching { PcAgentClient.fetchStreams() }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    pendingActions.remove(source.id)
+                    activeStreams = streams.associateBy { it.sourceId }
+                    status.text = "No se pudo " + (if (currentlyActive) "detener " else "iniciar ") + source.displayName
+                    summary.text = error.message ?: "Comprueba el registro de captura en Windows."
+                    renderSources()
+                }
+            }
+        }
+    }
+
+    private fun renderSources() {
         sourceList.removeAllViews()
-        if (sources.isEmpty()) {
+        if (lastSources.isEmpty()) {
             sourceList.addView(label(
                 "No se detectaron ventanas ni dispositivos. Comprueba que el juego, cámara y micrófono estén conectados y vuelve a actualizar.",
                 14f,
@@ -139,7 +191,7 @@ class PcSourcesActivity : Activity() {
 
         val order = listOf("window", "camera", "microphone", "system_audio")
         for (kind in order) {
-            val group = sources.filter { it.kind == kind }
+            val group = lastSources.filter { it.kind == kind }
             if (group.isEmpty()) continue
 
             sourceList.addView(label(
@@ -149,6 +201,9 @@ class PcSourcesActivity : Activity() {
             ).apply { setPadding(0, dp(16), 0, dp(6)) })
 
             for (source in group) {
+                val stream = activeStreams[source.id]
+                val running = stream?.state == "active"
+                val pending = source.id in pendingActions
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -160,6 +215,35 @@ class PcSourcesActivity : Activity() {
                     11f,
                     Color.rgb(155, 165, 182)
                 ).apply { setPadding(0, dp(4), 0, 0) })
+
+                val stateText = when {
+                    pending -> "CAMBIANDO ESTADO…"
+                    running -> "CAPTURA ACTIVA"
+                    stream?.state == "failed" -> "CAPTURA FINALIZADA · código " + (stream.exitCode ?: "—")
+                    else -> "DETENIDA"
+                }
+                val stateColor = if (running) Color.rgb(91, 214, 159) else Color.rgb(176, 184, 199)
+                card.addView(label(stateText, 11f, stateColor).apply {
+                    setPadding(0, dp(8), 0, dp(4))
+                })
+
+                if (running && !stream?.streamUrl.isNullOrBlank()) {
+                    card.addView(label(
+                        stream?.streamUrl.orEmpty(),
+                        10f,
+                        Color.rgb(145, 154, 170)
+                    ))
+                }
+
+                val action = Button(this).apply {
+                    text = if (running) "Detener fuente" else "Iniciar fuente"
+                    isEnabled = !pending && (source.availability == "detected")
+                    setOnClickListener { performSourceAction(source, running) }
+                }
+                card.addView(action, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
+                ).apply { topMargin = dp(6) })
+
                 sourceList.addView(card, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(8) })
