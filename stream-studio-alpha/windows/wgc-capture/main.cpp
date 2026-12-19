@@ -260,12 +260,12 @@ namespace {
         _setmode(_fileno(stdout), _O_BINARY);
 
         auto closedRevoker = item.Closed(auto_revoke,
-            [&](const GraphicsCaptureItem&, const IInspectable&) {
+            [&](const GraphicsCaptureItem&, const winrt::Windows::Foundation::IInspectable&) {
                 SetEvent(g_stopEvent);
             });
 
         auto frameArrivedRevoker = framePool.FrameArrived(auto_revoke,
-            [&](const Direct3D11CaptureFramePool& sender, const IInspectable&) {
+            [&](const Direct3D11CaptureFramePool& sender, const winrt::Windows::Foundation::IInspectable&) {
                 try {
                     auto frame = sender.TryGetNextFrame();
                     if (!frame) return;
