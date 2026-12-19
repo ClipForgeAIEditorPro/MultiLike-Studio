@@ -146,6 +146,10 @@ internal class PcmFanOutAudioSource(
     @Volatile
     private var subscriberId: Long? = null
 
+    /**
+     * Applies the same format gate RootEncoder uses when preparing this source,
+     * exposed internally so policy tests do not call AudioSource's protected hook.
+     */
     internal fun validateOutputFormat(sampleRate: Int, isStereo: Boolean): Boolean {
         require(sampleRate == 48_000 && isStereo) {
             "Shared laptop audio requires 48 kHz stereo PCM."
