@@ -8,8 +8,11 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.SeekBar
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.C
@@ -42,6 +45,12 @@ class SceneEditorActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var audioList: LinearLayout
     private lateinit var refreshButton: Button
+    private lateinit var serverInput: EditText
+    private lateinit var keyInput: EditText
+    private lateinit var startBroadcastButton: Button
+    private lateinit var stopBroadcastButton: Button
+    private var activeAudioStreams: List<PcActiveStream> = emptyList()
+    private var broadcastActive = false
     private var loading = false
     private var unsupportedVideoCount = 0
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
@@ -111,11 +120,57 @@ class SceneEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
         ).apply { topMargin = dp(8) })
 
+        serverInput = EditText(this).apply {
+            hint = "Servidor RTMP/RTMPS · sin clave"
+            textSize = 13f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(135, 145, 162))
+            setPadding(dp(10), 0, dp(10), 0)
+            setBackgroundColor(Color.rgb(31, 35, 44))
+        }
+        root.addView(serverInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
+        ).apply { topMargin = dp(8) })
+
+        keyInput = EditText(this).apply {
+            hint = "Clave de transmisión"
+            textSize = 13f
+            setSingleLine(true)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(135, 145, 162))
+            setPadding(dp(10), 0, dp(10), 0)
+            setBackgroundColor(Color.rgb(31, 35, 44))
+        }
+        root.addView(keyInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
+        ).apply { topMargin = dp(6) })
+
+        val broadcastButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        startBroadcastButton = Button(this).apply {
+            text = "Iniciar directo"
+            setOnClickListener { startSceneBroadcast() }
+        }
+        stopBroadcastButton = Button(this).apply {
+            text = "Detener"
+            isEnabled = false
+            setOnClickListener { stopSceneBroadcast() }
+        }
+        broadcastButtons.addView(startBroadcastButton, LinearLayout.LayoutParams(0, dp(46), 1f))
+        broadcastButtons.addView(stopBroadcastButton, LinearLayout.LayoutParams(0, dp(46), 1f))
+        root.addView(broadcastButtons, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        ).apply { topMargin = dp(4) })
+
         root.addView(label(
-            "Esta vista previa organiza las fuentes. La mezcla de audio y la salida RTMP de esta escena todavía se conectarán al motor final.",
-            11f,
+            "La clave solo permanece en memoria durante el inicio. La salida RTMP usa el lienzo compuesto, no la interfaz del teléfono.",
+            10f,
             Color.rgb(145, 154, 170)
-        ).apply { setPadding(0, dp(8), 0, 0) })
+        ).apply { setPadding(0, dp(4), 0, 0) })
 
         setContentView(root)
         canvas.post { updateCanvasAspect() }
@@ -169,6 +224,7 @@ class SceneEditorActivity : Activity() {
         val videos = active.filter { it.kind == "window" || it.kind == "camera" }
             .sortedBy { if (it.kind == "window") 0 else 1 }
         val audio = active.filter { it.kind == "microphone" || it.kind == "system_audio" }
+        activeAudioStreams = audio
 
         unsupportedVideoCount = (videos.size - 2).coerceAtLeast(0)
         val selectedVideos = videos.take(2).sortedBy { stream ->
@@ -201,21 +257,140 @@ class SceneEditorActivity : Activity() {
             }
         }
 
+        renderAudioControls(audio)
+        startBroadcastButton.isEnabled = selectedVideos.isNotEmpty()
+    }
+
+    private fun renderAudioControls(audio: List<PcActiveStream>) {
+        audioList.removeAllViews()
         if (audio.isEmpty()) {
             audioList.addView(label(
-                "No hay micrófono ni audio del sistema activo.",
-                12f,
+                "Activa el micrófono o el audio del sistema desde Fuentes de mi laptop.",
+                11f,
                 Color.rgb(145, 154, 170)
             ))
-        } else {
-            audio.forEach { stream ->
-                audioList.addView(label(
-                    (if (stream.kind == "microphone") "MICRÓFONO · " else "AUDIO DEL SISTEMA · ") + stream.displayName,
-                    12f,
-                    Color.rgb(190, 200, 215)
-                ).apply { setPadding(dp(4), dp(5), dp(4), dp(5)) })
-            }
+            return
         }
+
+        audio.forEach { source ->
+            val name = if (source.kind == "microphone") "Micrófono" else "Audio del juego / sistema"
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            }
+            val header = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            header.addView(label(name, 12f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val prefKey = if (source.kind == "microphone") "volume_microphone" else "volume_system_audio"
+            val initialVolume = prefs.getInt(prefKey, 100).coerceIn(0, 100)
+            val valueLabel = label("$initialVolume%", 11f, Color.rgb(145, 154, 170))
+            header.addView(valueLabel)
+            row.addView(header)
+            val seek = SeekBar(this).apply {
+                max = 100
+                progress = initialVolume
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        valueLabel.text = "$progress%"
+                        prefs.edit().putInt(prefKey, progress).apply()
+                        if (fromUser) updateLiveAudioVolume(source.kind, progress)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+                })
+            }
+            row.addView(seek)
+            audioList.addView(row)
+        }
+    }
+
+    private fun updateLiveAudioVolume(kind: String, percent: Int) {
+        if (!broadcastActive) return
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_SET_VOLUME
+            putExtra(SceneBroadcastService.EXTRA_SOURCE_KIND, kind)
+            putExtra(SceneBroadcastService.EXTRA_VOLUME, percent.coerceIn(0, 100) / 100f)
+        }
+        startService(intent)
+    }
+
+    private fun startSceneBroadcast() {
+        val server = serverInput.text?.toString().orEmpty()
+        val key = keyInput.text?.toString().orEmpty()
+        val endpoint = try {
+            RtmpEndpointBuilder.build(server, key)
+        } catch (error: IllegalArgumentException) {
+            status.text = error.message ?: "Revisa el servidor y la clave."
+            keyInput.text?.clear()
+            return
+        }
+
+        val videoInputs = layers.map { layer ->
+            val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            JSONObject()
+                .put("sourceId", layer.stream.sourceId)
+                .put("displayName", layer.stream.displayName)
+                .put("streamUrl", layer.stream.streamUrl)
+                .put("x", layout.x)
+                .put("y", layout.y)
+                .put("width", layout.width)
+                .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0))
+        }
+        if (videoInputs.isEmpty()) {
+            status.text = "Activa al menos el juego o la webcam antes de emitir."
+            keyInput.text?.clear()
+            return
+        }
+
+        val audioInputs = activeAudioStreams.map { source ->
+            JSONObject()
+                .put("sourceId", source.sourceId)
+                .put("kind", source.kind)
+                .put("displayName", source.displayName)
+                .put("streamUrl", source.streamUrl)
+        }
+        val micVolume = prefs.getInt("volume_microphone", 100).coerceIn(0, 100) / 100f
+        val systemVolume = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100) / 100f
+        val config = JSONObject()
+            .put("videos", org.json.JSONArray(videoInputs))
+            .put("audios", org.json.JSONArray(audioInputs))
+            .put("microphoneVolume", micVolume)
+            .put("systemVolume", systemVolume)
+
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_START
+            putExtra(SceneBroadcastService.EXTRA_ENDPOINT, endpoint)
+            putExtra(SceneBroadcastService.EXTRA_SCENE_CONFIG, config.toString())
+        }
+
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            keyInput.text?.clear()
+            broadcastActive = true
+            startBroadcastButton.isEnabled = false
+            stopBroadcastButton.isEnabled = true
+            status.text = "Preparando la emisión de la escena…"
+        } catch (error: Exception) {
+            keyInput.text?.clear()
+            status.text = "Android no permitió iniciar la emisión: " + (error.message ?: "error")
+        }
+    }
+
+    private fun stopSceneBroadcast() {
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_STOP
+        }
+        startService(intent)
+        broadcastActive = false
+        stopBroadcastButton.isEnabled = false
+        startBroadcastButton.isEnabled = layers.isNotEmpty()
+        status.text = "Deteniendo emisión…"
     }
 
     private fun addVideoLayer(stream: PcActiveStream, index: Int, total: Int) {
