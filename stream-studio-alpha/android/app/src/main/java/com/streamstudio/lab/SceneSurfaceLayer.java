@@ -41,4 +41,8 @@ final class SceneSurfaceLayer {
     void setPosition(float xPercent, float yPercent) {
         delegate.setPosition(xPercent, yPercent);
     }
+
+    void setAlpha(float alpha) {
+        delegate.setAlpha(Math.max(0f, Math.min(1f, alpha)));
+    }
 }

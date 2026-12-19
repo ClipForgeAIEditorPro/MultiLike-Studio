@@ -52,6 +52,21 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
+    fun clampPreservesVisibilityAndLockState() {
+        val hidden = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(
+                x = 0.4f, y = 0.3f, width = 0.3f, z = 1,
+                locked = true, visible = false
+            )
+        )
+
+        assertTrue(hidden.locked)
+        assertEquals(false, hidden.visible)
+        assertEquals(0f, SceneLayerVisibilityPolicy.alpha(hidden.visible), 0f)
+        assertEquals(1f, SceneLayerVisibilityPolicy.alpha(true), 0f)
+    }
+
+    @Test
     fun tinyLayerIsClampedToMinimumWidth() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.01f, z = 3)

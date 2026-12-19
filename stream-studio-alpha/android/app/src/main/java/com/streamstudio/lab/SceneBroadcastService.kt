@@ -402,7 +402,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
                     x = item.optDouble("x", 0.0).toFloat(),
                     y = item.optDouble("y", 0.0).toFloat(),
                     width = item.optDouble("width", 1.0).toFloat(),
-                    z = item.optInt("z", index)
+                    z = item.optInt("z", index),
+                    visible = item.optBoolean("visible", true)
                 )
             )
             videos += VideoInput(
@@ -498,6 +499,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val heightPercent = if (input.layout.width >= 0.999f) 100f else widthPercent * 9f / 16f
         filter.setScale(widthPercent, heightPercent)
         filter.setPosition(input.layout.x * 100f, input.layout.y * 100f)
+        filter.setAlpha(SceneLayerVisibilityPolicy.alpha(input.layout.visible))
         surfaceFilters += filter
         surfaceFiltersBySource[input.sourceId] = filter
         current.getGlInterface().addFilter(filter.render)
@@ -513,11 +515,12 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val x = intent.getFloatExtra(EXTRA_LAYER_X, Float.NaN)
         val y = intent.getFloatExtra(EXTRA_LAYER_Y, Float.NaN)
         val width = intent.getFloatExtra(EXTRA_LAYER_WIDTH, Float.NaN)
+        val visible = intent.getBooleanExtra(EXTRA_LAYER_VISIBLE, true)
         if (!x.isFinite() || !y.isFinite() || !width.isFinite()) return
 
         val filter = surfaceFiltersBySource[sourceId] ?: return
         val layout = SceneLayoutPolicy.clamp(
-            SceneLayerLayout(x = x, y = y, width = width, z = 0)
+            SceneLayerLayout(x = x, y = y, width = width, z = 0, visible = visible)
         )
         val heightPercent = if (layout.width >= 0.999f) {
             100f
@@ -528,6 +531,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         // would replace its SurfaceTexture and interrupt the RTSP decoder.
         filter.setScale(layout.width * 100f, heightPercent)
         filter.setPosition(layout.x * 100f, layout.y * 100f)
+        filter.setAlpha(SceneLayerVisibilityPolicy.alpha(layout.visible))
     }
 
     private fun configureRtmpClient(current: RtmpStream) {
@@ -748,6 +752,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_LAYER_X = "scene.layer.x"
         const val EXTRA_LAYER_Y = "scene.layer.y"
         const val EXTRA_LAYER_WIDTH = "scene.layer.width"
+        const val EXTRA_LAYER_VISIBLE = "scene.layer.visible"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"

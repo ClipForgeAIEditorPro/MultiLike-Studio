@@ -69,6 +69,19 @@ class SceneLayoutHistoryTest {
     }
 
     @Test
+    fun visibilityChangesAreUndoableAndRedoable() {
+        val history = SceneLayoutHistory()
+        val hidden = original.toMutableMap().apply {
+            put("camera", getValue("camera").copy(visible = false))
+        }
+
+        history.record(original, hidden)
+
+        assertEquals(original, history.undo(hidden))
+        assertEquals(hidden, history.redo(original))
+    }
+
+    @Test
     fun boundsUndoHistory() {
         val history = SceneLayoutHistory(maxEntries = 2)
         val second = mapOf("game" to SceneLayerLayout(0.1f, 0f, 1f, 0))

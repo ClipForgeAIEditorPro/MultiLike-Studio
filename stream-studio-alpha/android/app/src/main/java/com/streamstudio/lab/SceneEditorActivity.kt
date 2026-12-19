@@ -73,6 +73,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var redoLayoutButton: Button
     private lateinit var selectedLayerLabel: TextView
     private lateinit var lockLayerButton: Button
+    private lateinit var visibilityLayerButton: Button
     private var selectedLayerId: String? = null
     private val layoutHistory = SceneLayoutHistory()
     private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
@@ -253,12 +254,23 @@ class SceneEditorActivity : Activity() {
             isEnabled = false
             setOnClickListener { toggleSelectedLayerLock() }
         }
+        visibilityLayerButton = Button(this).apply {
+            text = "Ocultar"
+            isEnabled = false
+            setOnClickListener { toggleSelectedLayerVisibility() }
+        }
         layerControlBar.addView(
             selectedLayerLabel,
-            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(4) }
         )
         layerControlBar.addView(
             lockLayerButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply {
+                marginEnd = dp(4)
+            }
+        )
+        layerControlBar.addView(
+            visibilityLayerButton,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40))
         )
         root.addView(layerControlBar, LinearLayout.LayoutParams(
@@ -637,6 +649,7 @@ class SceneEditorActivity : Activity() {
                 .put("y", layout.y)
                 .put("width", layout.width)
                 .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0))
+                .put("visible", layout.visible)
         }
         if (videoInputs.isEmpty()) {
             status.text = "Activa al menos el juego o la webcam antes de emitir."
@@ -918,6 +931,7 @@ class SceneEditorActivity : Activity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setShutterBackgroundColor(Color.BLACK)
             setBackgroundColor(Color.BLACK)
+            visibility = if (layout.visible) View.VISIBLE else View.INVISIBLE
         }
         frame.addView(playerView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1119,18 +1133,50 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun updateSelectedLayerControls() {
-        if (!::selectedLayerLabel.isInitialized || !::lockLayerButton.isInitialized) return
+        if (!::selectedLayerLabel.isInitialized ||
+            !::lockLayerButton.isInitialized ||
+            !::visibilityLayerButton.isInitialized) return
         val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
         if (selected == null) {
             selectedLayerLabel.text = "Capa: toca una señal para seleccionarla"
             lockLayerButton.text = "Bloquear"
             lockLayerButton.isEnabled = false
+            visibilityLayerButton.text = "Ocultar"
+            visibilityLayerButton.isEnabled = false
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
         selectedLayerLabel.text = "Capa: " + selected.stream.displayName.take(22)
         lockLayerButton.text = if (layout.locked) "Desbloquear" else "Bloquear"
         lockLayerButton.isEnabled = true
+        visibilityLayerButton.text = if (layout.visible) "Ocultar" else "Mostrar"
+        visibilityLayerButton.isEnabled = true
+    }
+
+    private fun toggleSelectedLayerVisibility() {
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId } ?: return
+        val before = captureLayoutSnapshot()
+        val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        val updated = SceneLayoutPolicy.clamp(current.copy(visible = !current.visible))
+        selected.frame.tag = updated
+        applyLayerVisibility(selected, updated)
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+        if (broadcastActive) {
+            pendingLiveLayouts[selected.stream.sourceId] = updated
+            if (!liveLayoutDispatchScheduled) {
+                liveLayoutDispatchScheduled = true
+                serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
+            }
+            updateLiveLayerChrome()
+        }
+    }
+
+    private fun applyLayerVisibility(layer: VideoLayer, layout: SceneLayerLayout) {
+        // Keep the frame and labels interactive so a hidden layer can be selected
+        // and shown again; only hide the decoded picture in the editor preview.
+        layer.playerView.visibility = if (layout.visible) View.VISIBLE else View.INVISIBLE
     }
 
     private fun toggleSelectedLayerLock() {
@@ -1160,6 +1206,7 @@ class SceneEditorActivity : Activity() {
             val layout = SceneLayoutPolicy.clamp(stored)
             layer.frame.tag = layout
             applyLayerLayout(layer.frame, layout)
+            applyLayerVisibility(layer, layout)
         }
 
         val orderedLayers = layers.sortedBy { layer ->
@@ -1213,12 +1260,11 @@ class SceneEditorActivity : Activity() {
                 cornerRadius = dp(3).toFloat()
             }
             val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
-            layer.stateLabel.text = if (selected && layout.locked) {
-                "SELECCIONADA · BLOQUEADA"
-            } else if (selected) {
-                "SELECCIONADA · arrastra / pellizca"
-            } else {
-                "EN DIRECTO"
+            layer.stateLabel.text = when {
+                !layout.visible -> if (selected) "SELECCIONADA · OCULTA" else "OCULTA"
+                selected && layout.locked -> "SELECCIONADA · BLOQUEADA"
+                selected -> "SELECCIONADA · arrastra / pellizca"
+                else -> "EN DIRECTO"
             }
             layer.stateLabel.setTextColor(
                 if (selected) Color.rgb(72, 207, 231) else Color.WHITE
@@ -1234,6 +1280,7 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_LAYER_X, layout.x)
             putExtra(SceneBroadcastService.EXTRA_LAYER_Y, layout.y)
             putExtra(SceneBroadcastService.EXTRA_LAYER_WIDTH, layout.width)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_VISIBLE, layout.visible)
         }
         runCatching { startService(intent) }
     }
@@ -1272,7 +1319,8 @@ class SceneEditorActivity : Activity() {
             y = item.optDouble("y", 0.0).toFloat(),
             width = item.optDouble("width", 0.30).toFloat(),
             z = item.optInt("z", 0),
-            locked = item.optBoolean("locked", false)
+            locked = item.optBoolean("locked", false),
+            visible = item.optBoolean("visible", true)
         )
     }
 
@@ -1288,7 +1336,8 @@ class SceneEditorActivity : Activity() {
                 .put("y", layout.y)
                 .put("width", layout.width)
                 .put("z", layerZ)
-                .put("locked", layout.locked))
+                .put("locked", layout.locked)
+                .put("visible", layout.visible))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }

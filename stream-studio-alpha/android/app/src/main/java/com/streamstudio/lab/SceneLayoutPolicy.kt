@@ -5,7 +5,8 @@ internal data class SceneLayerLayout(
     val y: Float,
     val width: Float,
     val z: Int,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    val visible: Boolean = true
 )
 
 internal object SceneLayoutPolicy {
@@ -33,4 +34,9 @@ internal object SceneLayoutPolicy {
             z = layout.z.coerceAtLeast(0)
         )
     }
+}
+
+
+internal object SceneLayerVisibilityPolicy {
+    fun alpha(visible: Boolean): Float = if (visible) 1f else 0f
 }
