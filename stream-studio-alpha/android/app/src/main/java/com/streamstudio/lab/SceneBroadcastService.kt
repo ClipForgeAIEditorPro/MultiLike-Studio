@@ -58,6 +58,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     private val videoPlayers = mutableListOf<ExoPlayer>()
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
     private val surfaceFilters = mutableListOf<SceneSurfaceLayer>()
+    private val surfaceFiltersBySource = mutableMapOf<String, SceneSurfaceLayer>()
     private var outputPreviewSurface: Surface? = null
     private var outputPreviewAttached = false
     private var previewAttachGeneration = 0
@@ -95,6 +96,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 }
             }
             ACTION_DETACH_PREVIEW -> detachOutputPreview()
+            ACTION_UPDATE_LAYER -> updateLiveVideoLayer(intent)
             ACTION_START -> {
                 val endpoint = intent.getStringExtra(EXTRA_ENDPOINT).orEmpty()
                 val config = intent.getStringExtra(EXTRA_SCENE_CONFIG).orEmpty()
@@ -405,7 +407,35 @@ class SceneBroadcastService : Service(), ConnectChecker {
         filter.setScale(widthPercent, heightPercent)
         filter.setPosition(input.layout.x * 100f, input.layout.y * 100f)
         surfaceFilters += filter
+        surfaceFiltersBySource[input.sourceId] = filter
         current.getGlInterface().addFilter(filter.render)
+    }
+
+    private fun updateLiveVideoLayer(intent: Intent) {
+        val current = stream ?: return
+        if (!current.isStreaming) return
+
+        val sourceId = intent.getStringExtra(EXTRA_LAYER_SOURCE_ID).orEmpty()
+        if (!sourceId.matches(Regex("src-[0-9a-f]{20}"))) return
+
+        val x = intent.getFloatExtra(EXTRA_LAYER_X, Float.NaN)
+        val y = intent.getFloatExtra(EXTRA_LAYER_Y, Float.NaN)
+        val width = intent.getFloatExtra(EXTRA_LAYER_WIDTH, Float.NaN)
+        if (!x.isFinite() || !y.isFinite() || !width.isFinite()) return
+
+        val filter = surfaceFiltersBySource[sourceId] ?: return
+        val layout = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = x, y = y, width = width, z = 0)
+        )
+        val heightPercent = if (layout.width >= 0.999f) {
+            100f
+        } else {
+            layout.width * 9f / 16f * 100f
+        }
+        // Only update the existing sprite transform. Recreating the GL filter
+        // would replace its SurfaceTexture and interrupt the RTSP decoder.
+        filter.setScale(layout.width * 100f, heightPercent)
+        filter.setPosition(layout.x * 100f, layout.y * 100f)
     }
 
     private fun configureRtmpClient(current: RtmpStream) {
@@ -431,6 +461,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         audioReceivers.forEach { runCatching { it.close() } }
         audioReceivers.clear()
         surfaceFilters.clear()
+        surfaceFiltersBySource.clear()
         runCatching { stream?.stopStream() }
         runCatching { stream?.release() }
         stream = null
@@ -602,6 +633,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val ACTION_SET_VOLUME = "com.streamstudio.lab.scene.SET_VOLUME"
         const val ACTION_ATTACH_PREVIEW = "com.streamstudio.lab.scene.ATTACH_PREVIEW"
         const val ACTION_DETACH_PREVIEW = "com.streamstudio.lab.scene.DETACH_PREVIEW"
+        const val ACTION_UPDATE_LAYER = "com.streamstudio.lab.scene.UPDATE_LAYER"
         const val ACTION_STATUS = "com.streamstudio.lab.scene.STATUS"
         const val ACTION_PREVIEW_READY = "com.streamstudio.lab.scene.PREVIEW_READY"
         const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
@@ -613,6 +645,10 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_PREVIEW_SURFACE = "scene.preview.surface"
         const val EXTRA_PREVIEW_WIDTH = "scene.preview.width"
         const val EXTRA_PREVIEW_HEIGHT = "scene.preview.height"
+        const val EXTRA_LAYER_SOURCE_ID = "scene.layer.source_id"
+        const val EXTRA_LAYER_X = "scene.layer.x"
+        const val EXTRA_LAYER_Y = "scene.layer.y"
+        const val EXTRA_LAYER_WIDTH = "scene.layer.width"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"

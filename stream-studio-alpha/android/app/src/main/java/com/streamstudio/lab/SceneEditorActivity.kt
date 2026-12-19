@@ -43,7 +43,8 @@ class SceneEditorActivity : Activity() {
     private data class VideoLayer(
         val stream: PcActiveStream,
         val frame: FrameLayout,
-        val player: ExoPlayer,
+        val playerView: PlayerView,
+        var player: ExoPlayer?,
         val layout: SceneLayerLayout,
         val stateLabel: TextView
     )
@@ -72,8 +73,20 @@ class SceneEditorActivity : Activity() {
     private var broadcastPreviewSurface: Surface? = null
     private var pendingBroadcastStart: PendingBroadcastStart? = null
     private var outputPreviewAttachRequested = false
+    private val pendingLiveLayouts = linkedMapOf<String, SceneLayerLayout>()
+    private var liveLayoutDispatchScheduled = false
     private var captureHealthPollInFlight = false
     private val serviceStatusHandler = Handler(Looper.getMainLooper())
+    private val liveLayoutDispatch = object : Runnable {
+        override fun run() {
+            liveLayoutDispatchScheduled = false
+            val updates = pendingLiveLayouts.toMap()
+            pendingLiveLayouts.clear()
+            updates.forEach { (sourceId, layout) ->
+                sendLiveLayerLayoutUpdate(sourceId, layout)
+            }
+        }
+    }
     private val serviceStatusPoll = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
@@ -131,10 +144,14 @@ class SceneEditorActivity : Activity() {
                     broadcastActive = false
                     removeBroadcastPreviewView(sendDetach = false)
                     canvasTitle.text = "VISTA PREVIA · RTSP por USB"
-                    startBroadcastButton.isEnabled = layers.isNotEmpty()
                     stopBroadcastButton.isEnabled = false
                     refreshButton.isEnabled = true
-                    if (layers.isEmpty() && activityStarted) refreshScene()
+                    if (layers.any { it.player == null } || layers.isEmpty()) {
+                        releaseLayers()
+                        if (activityStarted) refreshScene()
+                    } else {
+                        startBroadcastButton.isEnabled = layers.isNotEmpty()
+                    }
                 }
             }
         }
@@ -665,14 +682,25 @@ class SceneEditorActivity : Activity() {
     private fun showComposedOutputPreview() {
         val preview = broadcastPreviewView ?: return
         preview.alpha = 1f
-        canvas.bringChildToFront(preview)
-        layers.toList().forEach { layer ->
-            runCatching { layer.player.stop() }
-            runCatching { layer.player.release() }
-            layer.frame.removeAllViews()
-            canvas.removeView(layer.frame)
+        val previewParams = preview.layoutParams as? FrameLayout.LayoutParams
+            ?: FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        canvas.removeView(preview)
+        canvas.addView(preview, 0, previewParams)
+        layers.forEach { layer ->
+            layer.playerView.player = null
+            layer.player?.let { player ->
+                runCatching { player.stop() }
+                runCatching { player.release() }
+            }
+            layer.player = null
+            layer.frame.setBackgroundColor(Color.TRANSPARENT)
+            layer.frame.removeView(layer.playerView)
+            layer.stateLabel.text = "EN DIRECTO · mueve / cambia tamaño"
+            layer.stateLabel.setTextColor(Color.rgb(72, 207, 231))
         }
-        layers.clear()
         canvasTitle.text = "VISTA PREVIA · ESCENA COMPUESTA EN DIRECTO"
         status.text = "Vista previa del mismo lienzo que se está transmitiendo."
         startBroadcastButton.isEnabled = false
@@ -803,7 +831,7 @@ class SceneEditorActivity : Activity() {
         player.playWhenReady = true
 
         frame.tag = layout
-        val layer = VideoLayer(stream, frame, player, layout, stateLabel)
+        val layer = VideoLayer(stream, frame, playerView, player, layout, stateLabel)
         layers.add(layer)
         canvas.addView(frame)
         applyLayerLayout(frame, layout)
@@ -842,7 +870,7 @@ class SceneEditorActivity : Activity() {
                     downY = event.rawY
                     originX = x
                     originY = y
-                    view.bringToFront()
+                    if (!broadcastActive) view.bringToFront()
                     canvas.invalidate()
                     true
                 }
@@ -860,6 +888,7 @@ class SceneEditorActivity : Activity() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    flushPendingLiveLayerUpdates()
                     persistLayouts()
                     true
                 }
@@ -869,11 +898,38 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun updateLayer(layer: VideoLayer, x: Float, y: Float, width: Float) {
-        val layout = SceneLayoutPolicy.clamp(
-            SceneLayerLayout(x, y, width, canvas.indexOfChild(layer.frame))
-        )
+        val orderedLayers = layers.sortedBy { canvas.indexOfChild(it.frame) }
+        val layerZ = orderedLayers.indexOf(layer).coerceAtLeast(0)
+        val layout = SceneLayoutPolicy.clamp(SceneLayerLayout(x, y, width, layerZ))
         layer.frame.tag = layout
         applyLayerLayout(layer.frame, layout)
+        if (broadcastActive && layer.player == null) {
+            pendingLiveLayouts[layer.stream.sourceId] = layout
+            if (!liveLayoutDispatchScheduled) {
+                liveLayoutDispatchScheduled = true
+                serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
+            }
+        }
+    }
+
+    private fun sendLiveLayerLayoutUpdate(sourceId: String, layout: SceneLayerLayout) {
+        if (!broadcastActive) return
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_UPDATE_LAYER
+            putExtra(SceneBroadcastService.EXTRA_LAYER_SOURCE_ID, sourceId)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_X, layout.x)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_Y, layout.y)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_WIDTH, layout.width)
+        }
+        runCatching { startService(intent) }
+    }
+
+    private fun flushPendingLiveLayerUpdates() {
+        serviceStatusHandler.removeCallbacks(liveLayoutDispatch)
+        liveLayoutDispatchScheduled = false
+        val updates = pendingLiveLayouts.toMap()
+        pendingLiveLayouts.clear()
+        updates.forEach { (sourceId, layout) -> sendLiveLayerLayoutUpdate(sourceId, layout) }
     }
 
     private fun applyLayerLayout(frame: FrameLayout, layout: SceneLayerLayout) {
@@ -907,17 +963,16 @@ class SceneEditorActivity : Activity() {
 
     private fun persistLayouts() {
         val root = JSONObject()
+        val orderedLayers = layers.sortedBy { canvas.indexOfChild(it.frame) }
         layers.forEach { layer ->
+            val layerZ = orderedLayers.indexOf(layer).coerceAtLeast(0)
             val layout = (layer.frame.tag as? SceneLayerLayout)
-                ?: SceneLayerLayout(
-                    x = 0f, y = 0f, width = 1f,
-                    z = canvas.indexOfChild(layer.frame).coerceAtLeast(0)
-                )
+                ?: SceneLayerLayout(x = 0f, y = 0f, width = 1f, z = layerZ)
             root.put(layer.stream.sourceId, JSONObject()
                 .put("x", layout.x)
                 .put("y", layout.y)
                 .put("width", layout.width)
-                .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0)))
+                .put("z", layerZ))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }
@@ -926,9 +981,14 @@ class SceneEditorActivity : Activity() {
         if (broadcastPreviewView != null) {
             removeBroadcastPreviewView(sendDetach = broadcastActive)
         }
+        flushPendingLiveLayerUpdates()
         layers.forEach { layer ->
-            layer.player.stop()
-            layer.player.release()
+            layer.playerView.player = null
+            layer.player?.let { player ->
+                runCatching { player.stop() }
+                runCatching { player.release() }
+            }
+            layer.player = null
             layer.frame.removeAllViews()
         }
         layers.clear()
@@ -977,9 +1037,13 @@ class SceneEditorActivity : Activity() {
         }
         if (layers.isNotEmpty()) {
             persistLayouts()
-            // The broadcast service owns its own players and keeps the live stream running.
-            // Releasing these preview players avoids decoding the same RTSP feeds off-screen.
-            releaseLayers()
+            if (broadcastActive && layers.all { it.player == null }) {
+                // Keep transparent move/resize handles; no RTSP preview decoders remain.
+                removeBroadcastPreviewView(sendDetach = true)
+            } else {
+                // When not live, release off-screen RTSP preview decoders completely.
+                releaseLayers()
+            }
         }
         if (statusReceiverRegistered) {
             unregisterReceiver(broadcastStatusReceiver)
@@ -997,6 +1061,8 @@ class SceneEditorActivity : Activity() {
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
         serviceStatusHandler.removeCallbacks(captureHealthPoll)
         worker.shutdownNow()
+        serviceStatusHandler.removeCallbacks(liveLayoutDispatch)
+        pendingLiveLayouts.clear()
         super.onDestroy()
     }
 }
