@@ -35,7 +35,7 @@ class BroadcastDestinationPolicyTest {
     @Test
     fun rejectsDuplicateIdsAndEndpoints() {
         assertThrows(IllegalArgumentException::class.java) {
-            BroadcastDestinationPolicy.validate(listOf(destination(), destination(id = "twitch", endpoint = "rtmp://twitch.example/live/key")))
+            BroadcastDestinationPolicy.validate(listOf(destination(), destination(id = "youtube", endpoint = "rtmp://twitch.example/live/key")))
         }
         assertThrows(IllegalArgumentException::class.java) {
             BroadcastDestinationPolicy.validate(
