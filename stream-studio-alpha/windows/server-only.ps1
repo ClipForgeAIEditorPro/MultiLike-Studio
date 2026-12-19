@@ -1,4 +1,5 @@
 # Start the local MediaMTX receiver, loopback control agent and USB reverse tunnels.
+param([ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi')
 $ErrorActionPreference = 'Stop'
 function Find-Tool([string]$name) {
     $local = Join-Path $PSScriptRoot "tools\$name.exe"
@@ -9,6 +10,9 @@ function Find-Tool([string]$name) {
 }
 $adb = Find-Tool 'adb'
 $mtx = Find-Tool 'mediamtx'
+if ($WindowCaptureBackend -eq 'wgc') {
+    $null = Find-Tool 'multilike-capture-wgc'
+}
 $logs = Join-Path $PSScriptRoot 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 & $adb get-state
@@ -31,12 +35,23 @@ try {
     $agentErrorLog = Join-Path $logs 'agent-error.log'
     $powershell = Join-Path $PSHOME 'powershell.exe'
     $quote = [char]34
-    $agentArgs = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port 8766"
+    $agentArgs = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port 8766 -WindowCaptureBackend $WindowCaptureBackend"
     $agent = Start-Process -FilePath $powershell -ArgumentList $agentArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $agentLog -RedirectStandardError $agentErrorLog
-    Start-Sleep -Milliseconds 700
-    if ($agent.HasExited) { throw 'El agente local no pudo arrancar. Consulta logs\agent-error.log.' }
-    $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/v1/health' -TimeoutSec 3
-    if (-not $health.ok) { throw 'El agente local no respondió correctamente.' }
+    $health = $null
+    $agentDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $agentDeadline -and -not $health) {
+        if ($agent.HasExited) { throw 'El agente local no pudo arrancar. Consulta logs\agent-error.log.' }
+        try {
+            $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8766/v1/health' -TimeoutSec 2
+        }
+        catch {
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $health -or -not $health.ok) { throw 'El agente local no respondió dentro del límite de 20 segundos.' }
+    if ($health.windowCaptureBackend -ne $WindowCaptureBackend) {
+        throw 'El agente informó un método de captura distinto al solicitado.'
+    }
 
     $config = Join-Path $PSScriptRoot 'mediamtx.yml'
     $server = Start-Process -FilePath $mtx -ArgumentList ('"' + $config + '"') -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
@@ -44,6 +59,12 @@ try {
     if ($server.HasExited) { throw 'MediaMTX no pudo arrancar. Consulta windows\logs\server-error.log.' }
 
     Write-Host 'Servidor local listo.'
+    if ($WindowCaptureBackend -eq 'wgc') {
+        Write-Host 'Captura de ventanas: Windows Graphics Capture (experimental).'
+        Write-Host 'Para volver al modo normal ejecuta INICIAR-SERVIDOR-LOCAL.cmd gdi.'
+    } else {
+        Write-Host 'Captura de ventanas: GDI (modo normal).'
+    }
     Write-Host 'Control del catálogo: http://127.0.0.1:8766/v1/sources (solo USB ADB).'
     Write-Host 'RTSP: 127.0.0.1:8554 | RTMP: 127.0.0.1:1935'
     Write-Host 'En Android: RTMP de prueba rtmp://127.0.0.1:1935/live, clave test.'

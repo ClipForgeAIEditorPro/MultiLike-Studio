@@ -3,10 +3,12 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^src-[0-9a-f]{20}$')][string]$SourceId,
     [ValidateRange(10,60)][int]$Fps = 30,
     [ValidateRange(360,1080)][int]$Height = 720,
-    [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+    [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500,
+    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi'
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force
 
 function Find-LocalTool([string]$Name) {
     $local = Join-Path $PSScriptRoot "tools\$Name.exe"
@@ -30,6 +32,22 @@ if (-not $source) { throw 'The source is no longer available. Refresh the catalo
 
 $rtspUrl = 'rtsp://127.0.0.1:8554/' + (New-MultiLikeSourceStreamPath -SourceId $SourceId)
 $ffmpegArguments = @(New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
+
+if ($source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') {
+    $wgcHelper = Find-LocalTool 'multilike-capture-wgc'
+    Write-Output ("Publishing window with Windows Graphics Capture to " + $rtspUrl)
+    $wgcParameters = @{
+        FfmpegPath = $ffmpeg
+        HelperPath = $wgcHelper
+        Source = $source
+        RtspUrl = $rtspUrl
+        Fps = $Fps
+        Height = $Height
+        VideoBitrateKbps = $VideoBitrateKbps
+    }
+    $wgcExitCode = Invoke-MultiLikeWgcPublisher @wgcParameters
+    exit $wgcExitCode
+}
 
 if ($source.kind -ne 'system_audio') {
     Write-Output ("Publishing " + $source.kind + " to " + $rtspUrl)

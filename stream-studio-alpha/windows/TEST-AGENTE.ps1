@@ -8,6 +8,7 @@ New-Item -ItemType Directory -Path $tempRoot | Out-Null
 $stdout = Join-Path $tempRoot 'agent.out.log'
 $stderr = Join-Path $tempRoot 'agent.err.log'
 $agentProcess = $null
+$wgcAgentProcess = $null
 
 try {
     $quote = [char]34
@@ -27,6 +28,9 @@ try {
     }
     if (-not $health -or -not $health.ok -or $health.apiVersion -ne 2) {
         throw 'The local agent health endpoint returned an invalid response.'
+    }
+    if ($health.windowCaptureBackend -ne 'gdi') {
+        throw 'The local agent must keep GDI as the default window capture backend.'
     }
     if (-not $health.videoEncoder -or $health.videoEncoder.name -ne 'h264_qsv') {
         throw 'The health endpoint must report the exact video encoder used by source publishers.'
@@ -57,9 +61,33 @@ try {
     }
     if (-not $badRequestObserved) { throw 'The source start endpoint must reject unsafe IDs with HTTP 400.' }
 
+    $wgcPort = Get-Random -Minimum 20000 -Maximum 21000
+    $wgcStdout = Join-Path $tempRoot 'agent-wgc.out.log'
+    $wgcStderr = Join-Path $tempRoot 'agent-wgc.err.log'
+    $wgcArguments = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port $wgcPort -WindowCaptureBackend wgc"
+    $wgcAgentProcess = Start-Process -FilePath $powershell -ArgumentList $wgcArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $wgcStdout -RedirectStandardError $wgcStderr
+    $wgcHealth = $null
+    $wgcDeadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $wgcDeadline -and -not $wgcHealth) {
+        if ($wgcAgentProcess.HasExited) { throw 'The WGC-mode agent exited before becoming ready.' }
+        try {
+            $wgcHealth = Invoke-RestMethod -Uri "http://127.0.0.1:$wgcPort/v1/health" -TimeoutSec 2
+        }
+        catch {
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    if (-not $wgcHealth -or $wgcHealth.windowCaptureBackend -ne 'wgc') {
+        throw 'The local agent must report the optional WGC mode when explicitly selected.'
+    }
+
     Write-Host 'Local agent API integration tests passed.'
 }
 finally {
+    if ($wgcAgentProcess -and -not $wgcAgentProcess.HasExited) {
+        Stop-Process -Id $wgcAgentProcess.Id -Force -ErrorAction SilentlyContinue
+        $wgcAgentProcess.WaitForExit()
+    }
     if ($agentProcess -and -not $agentProcess.HasExited) {
         Stop-Process -Id $agentProcess.Id -Force -ErrorAction SilentlyContinue
         $agentProcess.WaitForExit()

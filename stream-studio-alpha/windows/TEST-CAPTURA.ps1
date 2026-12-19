@@ -84,6 +84,40 @@ if (-not $invalidWindowHandleRejected) {
     throw 'Invalid window handles must be rejected before capture starts.'
 }
 if ($windowArgs -notcontains 'h264_qsv') { throw 'Video sources must use the hardware encoder.' }
+
+$wgcParameters = @{
+    Source = $window
+    RtspUrl = "rtsp://127.0.0.1:8554/$path"
+    InputWidth = 1920
+    InputHeight = 1080
+    Fps = 30
+    Height = 720
+    VideoBitrateKbps = 2500
+}
+$wgcArgs = @(New-MultiLikeWgcCaptureArguments @wgcParameters)
+if ($wgcArgs -notcontains 'rawvideo' -or $wgcArgs -notcontains 'bgra' -or
+    $wgcArgs -notcontains '1920x1080' -or $wgcArgs -notcontains 'pipe:0' -or
+    $wgcArgs -notcontains 'h264_qsv' -or $wgcArgs -notcontains '2500k' -or
+    $wgcArgs -notcontains 'pipe:1') {
+    throw 'WGC must send independent BGRA raw frames into the same Quick Sync/RTSP publisher pipeline.'
+}
+$wgcNonWindowRejected = $false
+try {
+    $cameraWgcParameters = @{
+        Source = $camera
+        RtspUrl = "rtsp://127.0.0.1:8554/$path"
+        InputWidth = 1280
+        InputHeight = 720
+    }
+    New-MultiLikeWgcCaptureArguments @cameraWgcParameters | Out-Null
+}
+catch { $wgcNonWindowRejected = $true }
+if (-not $wgcNonWindowRejected) { throw 'WGC must reject non-window sources.' }
+
+$wgcPipeline = Get-Content (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Raw
+if ($wgcPipeline -notmatch 'CopyToAsync' -or $wgcPipeline -notmatch 'StandardOutput\.BaseStream') {
+    throw 'WGC raw frames must be copied as bytes, never passed through a PowerShell text pipeline.'
+}
 if ($windowArgs -notcontains '-progress' -or $windowArgs -notcontains 'pipe:1' -or
     $windowArgs -notcontains '-stats_period' -or $windowArgs -notcontains '2' -or
     $windowArgs -notcontains '-nostats') {

@@ -115,4 +115,48 @@ function New-MultiLikeCaptureArguments {
     return $arguments.ToArray()
 }
 
-Export-ModuleMember -Function New-MultiLikeSourceStreamPath, Resolve-MultiLikeCaptureProfile, Resolve-MultiLikeSourceCaptureSettings, New-MultiLikeCaptureArguments
+
+function New-MultiLikeWgcCaptureArguments {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Source,
+        [Parameter(Mandatory=$true)][string]$RtspUrl,
+        [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$InputWidth,
+        [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$InputHeight,
+        [ValidateRange(10,60)][int]$Fps = 30,
+        [ValidateRange(360,1080)][int]$Height = 720,
+        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+    )
+    if ([string]$Source.kind -ne 'window') {
+        throw 'Windows Graphics Capture can only be used with window sources.'
+    }
+    [long]$windowHandle = 0
+    if (-not [long]::TryParse([string]$Source.windowHandle, [ref]$windowHandle) -or $windowHandle -le 0) {
+        throw 'The window source has no valid window handle.'
+    }
+    if ($RtspUrl -notmatch '^rtsp://127\.0\.0\.1:8554/src-[0-9a-f]{20}) {
+        throw 'The capture output must use the local RTSP source path.'
+    }
+
+    $arguments = New-Object 'System.Collections.Generic.List[string]'
+    $arguments.AddRange([string[]]@('-hide_banner','-loglevel','warning'))
+    $arguments.AddRange([string[]]@(
+        '-f','rawvideo',
+        '-pixel_format','bgra',
+        '-video_size',("$InputWidth" + 'x' + "$InputHeight"),
+        '-framerate',"$Fps",
+        '-i','pipe:0'
+    ))
+    $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
+    $bitrate = "$VideoBitrateKbps" + 'k'
+    $arguments.AddRange([string[]]@(
+        '-vf',$filter,'-c:v','h264_qsv','-preset','veryfast',
+        '-b:v',$bitrate,'-maxrate',$bitrate,'-bufsize',$bitrate,
+        '-g',"$($Fps * 2)",'-bf','0'
+    ))
+    $arguments.AddRange([string[]]@('-progress','pipe:1','-stats_period','2','-nostats'))
+    $arguments.AddRange([string[]]@('-f','rtsp','-rtsp_transport','tcp',$RtspUrl))
+    return $arguments.ToArray()
+}
+
+Export-ModuleMember -Function New-MultiLikeSourceStreamPath, Resolve-MultiLikeCaptureProfile, Resolve-MultiLikeSourceCaptureSettings, New-MultiLikeCaptureArguments, New-MultiLikeWgcCaptureArguments

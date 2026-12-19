@@ -1,5 +1,8 @@
 # PowerShell 5.1. Loopback-only source control API; phone reaches it through ADB reverse USB.
-param([ValidateRange(1024,65535)][int]$Port = 8766)
+param(
+    [ValidateRange(1024,65535)][int]$Port = 8766,
+    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi'
+)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
@@ -137,7 +140,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
     $stdout = Join-Path $logs ("source-" + $SourceId + ".out.log")
     $stderr = Join-Path $logs ("source-" + $SourceId + ".err.log")
     $quote = [char]34
-    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($captureSettings.fps) -Height $($captureSettings.height) -VideoBitrateKbps $($captureSettings.videoBitrateKbps)"
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($captureSettings.fps) -Height $($captureSettings.height) -VideoBitrateKbps $($captureSettings.videoBitrateKbps) -WindowCaptureBackend $WindowCaptureBackend"
 
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -156,6 +159,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             CaptureFps = [int]$captureSettings.fps
             CaptureHeight = [int]$captureSettings.height
             CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
+            CaptureBackend = if ([string]$source.kind -eq 'window') { $WindowCaptureBackend } else { [string]$source.backend }
             Process = $process
             ProgressLogPath = $stdout
             StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
@@ -217,6 +221,7 @@ function Get-ActiveStreams {
             captureFps = $entry.CaptureFps
             captureHeight = $entry.CaptureHeight
             captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
+            captureBackend = $entry.CaptureBackend
             state = $state
             processId = $entry.Process.Id
             exitCode = $exitCode
@@ -246,7 +251,7 @@ try {
             $response = @{ ok = $false; error = 'not_found' }
 
             if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
-                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus }
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; windowCaptureBackend = $WindowCaptureBackend }
             }
             elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
                 try {
