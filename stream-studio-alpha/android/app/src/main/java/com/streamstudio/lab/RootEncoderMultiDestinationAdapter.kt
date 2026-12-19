@@ -34,6 +34,7 @@ internal class RootEncoderMultiDestinationAdapter(
     private var videoPrepared = false
     private var audioPrepared = false
     private val engine: MultiStream
+    val streamBase: MultiStream get() = engine
 
     init {
         require(BroadcastDestinationPolicy.outputGroupCount(destinations) == 1) {
