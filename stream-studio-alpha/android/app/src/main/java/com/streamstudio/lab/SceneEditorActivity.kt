@@ -7,6 +7,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -55,6 +57,22 @@ class SceneEditorActivity : Activity() {
     private lateinit var stopBroadcastButton: Button
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
+    private val serviceStatusHandler = Handler(Looper.getMainLooper())
+    private val serviceStatusPoll = object : Runnable {
+        override fun run() {
+            if (isFinishing || isDestroyed) return
+            val state = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
+            val message = state.getString("status", "").orEmpty()
+            if (message.isNotBlank()) status.text = message
+            val active = state.getBoolean("active", false)
+            if (broadcastActive != active) broadcastActive = active
+            if (::startBroadcastButton.isInitialized) {
+                startBroadcastButton.isEnabled = !active && layers.isNotEmpty()
+                stopBroadcastButton.isEnabled = active
+            }
+            serviceStatusHandler.postDelayed(this, 800L)
+        }
+    }
     private var statusReceiverRegistered = false
     private val broadcastStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -344,6 +362,17 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_VOLUME, percent.coerceIn(0, 100) / 100f)
         }
         startService(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        serviceStatusHandler.removeCallbacks(serviceStatusPoll)
+        serviceStatusHandler.post(serviceStatusPoll)
+    }
+
+    override fun onPause() {
+        serviceStatusHandler.removeCallbacks(serviceStatusPoll)
+        super.onPause()
     }
 
     private fun startSceneBroadcast() {
@@ -665,6 +694,7 @@ class SceneEditorActivity : Activity() {
 
     override fun onDestroy() {
         releaseLayers()
+        serviceStatusHandler.removeCallbacks(serviceStatusPoll)
         worker.shutdownNow()
         super.onDestroy()
     }
