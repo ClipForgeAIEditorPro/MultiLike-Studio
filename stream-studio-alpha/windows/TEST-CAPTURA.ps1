@@ -1,6 +1,7 @@
 # PowerShell 5.1. Deterministic capture command construction tests; no hardware needed.
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
 
 $id = 'src-0123456789abcdefabcd'
 $path = New-MultiLikeSourceStreamPath -SourceId $id
@@ -75,6 +76,32 @@ if (-not $invalidWindowHandleRejected) {
     throw 'Invalid window handles must be rejected before capture starts.'
 }
 if ($windowArgs -notcontains 'h264_qsv') { throw 'Video sources must use the hardware encoder.' }
+if ($windowArgs -notcontains '-progress' -or $windowArgs -notcontains 'pipe:1' -or
+    $windowArgs -notcontains '-stats_period' -or $windowArgs -notcontains '2' -or
+    $windowArgs -notcontains '-nostats') {
+    throw 'Every independent publisher must emit low-overhead FFmpeg progress telemetry.'
+}
+
+$sampleProgress = @(
+    'frame=120',
+    'fps=29.97',
+    'bitrate=2.5Mbits/s',
+    'speed=0.98x',
+    'drop_frames=2',
+    'dup_frames=1',
+    'progress=continue'
+)
+$parsedProgress = ConvertFrom-MultiLikeFfmpegProgress -Lines $sampleProgress -AgeSeconds 4
+if ($parsedProgress.frame -ne 120 -or [math]::Abs($parsedProgress.fps - 29.97) -gt 0.001 -or
+    [math]::Abs($parsedProgress.bitrateKbps - 2500) -gt 0.1 -or
+    [math]::Abs($parsedProgress.speed - 0.98) -gt 0.001 -or
+    $parsedProgress.dropFrames -ne 2 -or $parsedProgress.dupFrames -ne 1 -or
+    $parsedProgress.ageSeconds -ne 4) {
+    throw 'FFmpeg progress metrics were not parsed into the expected per-source values.'
+}
+if ($null -ne (ConvertFrom-MultiLikeFfmpegProgress -Lines @('frame=12','fps=N/A'))) {
+    throw 'Incomplete FFmpeg output must not be treated as a complete progress report.'
+}
 
 $qualityArgs = @(New-MultiLikeCaptureArguments -Source $window -RtspUrl "rtsp://127.0.0.1:8554/$path" -Fps $quality.fps -Height $quality.height -VideoBitrateKbps $quality.videoBitrateKbps)
 if ($qualityArgs -notcontains 'scale=-2:1080:flags=fast_bilinear,format=nv12' -or $qualityArgs -notcontains '4500k') {

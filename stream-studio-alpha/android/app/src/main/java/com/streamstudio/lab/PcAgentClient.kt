@@ -31,7 +31,8 @@ internal data class PcActiveStream(
     val state: String,
     val streamUrl: String,
     val exitCode: Int?,
-    val captureProfile: String
+    val captureProfile: String,
+    val progress: PcStreamProgress? = null
 )
 
 internal data class PcSourceStartResult(
@@ -78,7 +79,8 @@ internal object PcAgentClient {
                             } else {
                                 "audio"
                             }
-                        )
+                        ),
+                        progress = PcStreamProgressParser.parse(item.optJSONObject("progress"))
                     )
                 )
             }

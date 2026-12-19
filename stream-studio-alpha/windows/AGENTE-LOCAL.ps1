@@ -2,6 +2,7 @@
 param([ValidateRange(1024,65535)][int]$Port = 8766)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
 $activeStreams = @{}
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 
@@ -154,6 +155,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             CaptureHeight = [int]$captureSettings.height
             CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
             Process = $process
+            ProgressLogPath = $stdout
             StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
         }
@@ -178,6 +180,24 @@ function Stop-SourceProcess([string]$SourceId) {
     return @{ Status = 200; Reason = 'OK'; Body = @{ ok = $true; sourceId = $SourceId; state = 'stopped' } }
 }
 
+function Get-SourceProgress([object]$Entry) {
+    $path = [string]$Entry.ProgressLogPath
+    if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
+        return $null
+    }
+
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $age = [int][math]::Floor(((Get-Date).ToUniversalTime() - $file.LastWriteTimeUtc).TotalSeconds)
+        $age = [math]::Max(0, [math]::Min(86400, $age))
+        $tail = @(Get-Content -LiteralPath $path -Tail 40 -ErrorAction Stop)
+        return ConvertFrom-MultiLikeFfmpegProgress -Lines $tail -AgeSeconds $age
+    }
+    catch {
+        return $null
+    }
+}
+
 function Get-ActiveStreams {
     $items = New-Object 'System.Collections.Generic.List[object]'
     foreach ($sourceId in @($activeStreams.Keys)) {
@@ -186,6 +206,7 @@ function Get-ActiveStreams {
         $state = if ($entry.Process.HasExited) { 'failed' } else { 'active' }
         $exitCode = $null
         if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
+        $progress = Get-SourceProgress -Entry $entry
         $items.Add([ordered]@{
             sourceId = $entry.SourceId
             kind = $entry.Kind
@@ -199,6 +220,7 @@ function Get-ActiveStreams {
             exitCode = $exitCode
             startedAtUtc = $entry.StartedAtUtc
             streamUrl = $entry.StreamUrl
+            progress = $progress
         })
     }
     return @{ schemaVersion = 1; streams = $items.ToArray() }

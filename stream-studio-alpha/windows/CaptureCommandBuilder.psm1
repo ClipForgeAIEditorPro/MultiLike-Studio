@@ -109,6 +109,8 @@ function New-MultiLikeCaptureArguments {
         }
     }
 
+    # FFmpeg exposes per-publisher encode health for the phone's source monitor.
+    $arguments.AddRange([string[]]@('-progress','pipe:1','-stats_period','2','-nostats'))
     $arguments.AddRange([string[]]@('-f','rtsp','-rtsp_transport','tcp',$RtspUrl))
     return $arguments.ToArray()
 }

@@ -266,6 +266,44 @@ class PcSourcesActivity : Activity() {
                     ))
                 }
 
+                if (running && source.mediaType == "video") {
+                    val progress = stream?.progress
+                    val stale = progress?.ageSeconds?.let { it > 8 } == true
+                    val expectedFps = PcCaptureProfile.find(stream?.captureProfile.orEmpty())?.fps ?: 30
+                    val belowFpsTarget = progress?.fps?.let { it < expectedFps * 0.9 } == true
+                    val belowRealtime = progress?.speed?.let { it < 0.95 } == true
+                    val progressText = when {
+                        progress == null -> "Rendimiento: esperando métricas de FFmpeg"
+                        stale -> "Métricas desactualizadas · última señal hace " +
+                            (progress.ageSeconds ?: 0) + " s"
+                        else -> buildString {
+                            append("Medición de FFmpeg")
+                            progress.fps?.let {
+                                append(" · ")
+                                append(String.format(java.util.Locale.US, "%.1f FPS", it))
+                            }
+                            progress.bitrateKbps?.let {
+                                append(" · ")
+                                append(String.format(java.util.Locale.US, "%.0f kb/s", it))
+                            }
+                            progress.speed?.let {
+                                append(" · ")
+                                append(String.format(java.util.Locale.US, "%.2fx", it))
+                            }
+                            progress.dropFrames?.let {
+                                append(" · descartes ")
+                                append(it)
+                            }
+                        }
+                    }
+                    val warning = stale || belowFpsTarget || belowRealtime
+                    card.addView(label(
+                        progressText,
+                        11f,
+                        if (warning) Color.rgb(245, 186, 80) else Color.rgb(145, 154, 170)
+                    ).apply { setPadding(0, dp(6), 0, 0) })
+                }
+
                 if (source.mediaType == "video") {
                     card.addView(label(
                         "Calidad de la señal hacia el celular",

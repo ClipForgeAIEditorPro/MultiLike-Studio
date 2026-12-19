@@ -18,6 +18,7 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 - El capturador funciona separado de su interfaz: cerrar la ventana de ajustes no debe terminar una captura que está en uso.
 - La captura GDI de ventanas identifica el objetivo por su HWND obtenido del catálogo, no por el título visible, para evitar seleccionar otra ventana con el mismo nombre. Sigue siendo un backend provisional y no garantiza compatibilidad con todos los juegos o modos de pantalla completa.
 - Usa codificación por hardware cuando esté disponible (Intel Quick Sync en este equipo), con degradación medida y seleccionable. No debe forzar una codificación software pesada como ruta normal.
+- Cada publisher FFmpeg entrega métricas independientes mediante `-progress` cada dos segundos. El agente Windows expone FPS, bitrate, velocidad relativa (`speed`), fotogramas descartados/duplicados y antigüedad del último reporte para distinguir una captura activa de una que no alcanza tiempo real.
 - El Motorola elige por cada fuente de vídeo uno de tres perfiles de transporte: Rendimiento (540p30 / 1.5 Mbps), Equilibrado (720p30 / 2.5 Mbps, predeterminado) o Calidad (1080p30 / 4.5 Mbps). Ajustan únicamente el RTSP enviado al teléfono; no cambian quién compone ni codifica la emisión RTMP final.
 - No publica claves RTMP ni envía la emisión final a plataformas; la salida final la controla el celular.
 
@@ -25,7 +26,7 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 
 - En esta iteración consulta la laptop por USB ADB reverse; la detección y emparejamiento Wi-Fi autenticado todavía no están implementados.
 - Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema. La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado/URL RTSP.
-- Para juego y cámara permite escoger desde Android el perfil de transporte por fuente. El perfil se aplica al siguiente inicio; para cambiarlo hay que detener y volver a iniciar esa fuente.
+- Para juego y cámara permite escoger desde Android el perfil de transporte por fuente. El perfil se aplica al siguiente inicio; para cambiarlo hay que detener y volver a iniciar esa fuente. La pantalla de fuentes presenta las métricas FFmpeg por publisher; son indicadores de codificación/transporte, no una prueba de rendimiento gráfico final en el Motorola.
 - El editor de escena muestra hasta dos vídeos RTSP (juego/ventana de fondo y webcam PiP), permite arrastrar, cambiar tamaño con pellizco y ordenar capas, y conserva el layout en el teléfono. El servicio de emisión abre esos streams para el compositor GL y los conecta a RootEncoder mediante superficies `SurfaceFilterRender`; no captura la interfaz de control.
 - Tanto la previsualización como el servicio de emisión fuerzan RTP intercalado sobre TCP para las señales RTSP. Esto evita depender del reenvío UDP en el túnel ADB reverse USB; no reduce el número de decodificadores ni el bitrate de las fuentes.
 - Las pistas RTSP de micrófono y audio del sistema se decodifican con Media3 a PCM estéreo de 48 kHz y entran a `PcmMixAudioSource`, que mezcla con ganancias independientes. El editor expone controles separados por pista.
