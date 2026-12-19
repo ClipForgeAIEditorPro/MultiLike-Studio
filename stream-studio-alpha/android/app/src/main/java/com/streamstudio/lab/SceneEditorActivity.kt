@@ -196,7 +196,7 @@ class SceneEditorActivity : Activity() {
                     addVideoLayer(stream, index, selectedVideos.size)
                 }
                 if (unsupportedVideoCount > 0) {
-                    status.text += " · " + unsupportedVideoCount + " señal(es) adicional(es) no mostradas para proteger el rendimiento."
+                    status.text = status.text.toString() + " · " + unsupportedVideoCount + " señal(es) adicional(es) no mostradas para proteger el rendimiento."
                 }
             }
         }
@@ -324,6 +324,8 @@ class SceneEditorActivity : Activity() {
         var width = layer.layout.width
         var downX = 0f
         var downY = 0f
+        var originX = x
+        var originY = y
         val scaleDetector = ScaleGestureDetector(this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
@@ -344,6 +346,8 @@ class SceneEditorActivity : Activity() {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
+                    originX = x
+                    originY = y
                     view.bringToFront()
                     canvas.invalidate()
                     true
