@@ -477,18 +477,24 @@ class SceneBroadcastService : Service() {
 
     private fun beginDiagnosticsSession() {
         diagnosticsSessionActive = true
-        sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_STARTED).apply {
-            setPackage(packageName)
-        })
         val queued = runCatching {
             diagnosticsWriter.execute {
+                // Serialize session transitions: an earlier session's READY
+                // event must be delivered before this session disables sharing.
+                sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_STARTED).apply {
+                    setPackage(packageName)
+                })
                 runCatching { diagnosticsHistory.reset() }.onFailure {
+                    diagnosticsSessionActive = false
                     sendBroadcast(Intent(ACTION_DIAGNOSTICS).apply {
                         setPackage(packageName)
                         putExtra(
                             EXTRA_DIAGNOSTICS,
                             "No se pudo preparar el registro local de rendimiento."
                         )
+                    })
+                    sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
+                        setPackage(packageName)
                     })
                 }
             }
