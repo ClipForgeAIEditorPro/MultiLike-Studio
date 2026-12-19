@@ -42,8 +42,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/audio --config Release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Windows Graphics Capture helper
+        run: |
+          cmake -S stream-studio-alpha/windows/wgc-capture -B build/wgc -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build/wgc --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\wgc\Release\multilike-capture-wgc.exe --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: multilike-audio-windows-x64
           path: build/audio/Release/multilike-audio.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multilike-capture-wgc-windows-x64
+          path: build/wgc/Release/multilike-capture-wgc.exe
           if-no-files-found: error
