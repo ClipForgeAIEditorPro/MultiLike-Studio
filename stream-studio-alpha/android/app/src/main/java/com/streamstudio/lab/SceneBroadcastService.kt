@@ -59,7 +59,9 @@ class SceneBroadcastService : Service() {
             priority = Thread.MIN_PRIORITY
         }
     }
-    private var diagnosticsSessionActive = false
+    @Volatile private var diagnosticsSessionActive = false
+    // Prevent a failed reset from an older queued session disabling a newer one.
+    @Volatile private var diagnosticsSessionGeneration = 0L
 
     private val diagnosticsPoll = object : Runnable {
         override fun run() {
@@ -476,26 +478,30 @@ class SceneBroadcastService : Service() {
     }
 
     private fun beginDiagnosticsSession() {
+        val sessionGeneration = diagnosticsSessionGeneration + 1L
+        diagnosticsSessionGeneration = sessionGeneration
         diagnosticsSessionActive = true
         val queued = runCatching {
             diagnosticsWriter.execute {
-                // Serialize session transitions: an earlier session's READY
-                // event must be delivered before this session disables sharing.
+                // The single writer preserves file-operation order. The generation
+                // guard prevents an old reset failure from disabling a newer session.
                 sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_STARTED).apply {
                     setPackage(packageName)
                 })
                 runCatching { diagnosticsHistory.reset() }.onFailure {
-                    diagnosticsSessionActive = false
-                    sendBroadcast(Intent(ACTION_DIAGNOSTICS).apply {
-                        setPackage(packageName)
-                        putExtra(
-                            EXTRA_DIAGNOSTICS,
-                            "No se pudo preparar el registro local de rendimiento."
-                        )
-                    })
-                    sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
-                        setPackage(packageName)
-                    })
+                    if (diagnosticsSessionGeneration == sessionGeneration) {
+                        diagnosticsSessionActive = false
+                        sendBroadcast(Intent(ACTION_DIAGNOSTICS).apply {
+                            setPackage(packageName)
+                            putExtra(
+                                EXTRA_DIAGNOSTICS,
+                                "No se pudo preparar el registro local de rendimiento."
+                            )
+                        })
+                        sendBroadcast(Intent(ACTION_DIAGNOSTICS_HISTORY_READY).apply {
+                            setPackage(packageName)
+                        })
+                    }
                 }
             }
         }.isSuccess
