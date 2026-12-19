@@ -123,3 +123,14 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Las pruebas verifican entrega sincronizada a dos receptores, aislamiento de buffers y continuidad del segundo receptor cuando se detiene el primero.
 - GitHub Actions: [ejecución 50536693868](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50536693868), commit `0bc8efff300a72b71f47e0acd07910e515f565d4`: `:app:testDebugUnitTest` y `:app:assembleDebug` completados; `BUILD SUCCESSFUL in 1m 56s`, 37 tareas ejecutadas.
 - **Límite actual:** el bus PCM ya existe, pero todavía no está conectado a dos instancias de encoder en `SceneBroadcastService`. Dual Canvas de emisión sigue pendiente. Sin prueba física de Motorola Edge 50 Fusion; no se publicó APK.
+
+
+## Dual Canvas — composiciones persistentes e independientes (commit db3f7e4c97d826e0c35a3d2d5cca67f513816a71)
+- Cada preset almacena dos objetos `SceneCanvasComposition`: horizontal 16:9 y vertical 9:16. Cada capa tiene coordenadas normalizadas a su propio lienzo, tamaño, z-order, bloqueo, visibilidad, opacidad, rotación, proporción de fuente y crop.
+- Defaults: composición horizontal deriva de la disposición 16:9 existente. La vertical arranca con la fuente de ventana/juego llenando 9:16 y, si existe otra fuente, la webcam en PiP superior derecho manteniendo su proporción 16:9.
+- La biblioteca sube a esquema v2. Las escenas v1 se migran al leerlas y se generan ambas composiciones sin perder la disposición horizontal guardada.
+- Al actualizar un preset, la composición vertical se conserva. Los IDs se resuelven primero por ID+tipo exacto y luego por tipo únicamente si la correspondencia es 1:1; una fuente nueva ambigua recibe un layout predeterminado y nunca hereda el ID incorrecto.
+- Corregida la proporción física de capas giradas antes del crop; los límites del frame ya incluyen la rotación y no deben invertirse otra vez.
+- Pruebas cubren round-trip de esquema v2, migración v1, independencia horizontal/vertical, preservación del lienzo vertical al actualizar horizontal, sustitución de IDs, correspondencia ambigua y crop/rotación.
+- GitHub Actions Android validation: [ejecución 50537478664](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50537478664), commit `db3f7e4c97d826e0c35a3d2d5cca67f513816a71`: `:app:testDebugUnitTest` y `:app:assembleDebug` completados; `BUILD SUCCESSFUL in 1m 16s`, 37 tareas ejecutadas.
+- **Alcance pendiente:** el modelo y la persistencia están implementados, pero el selector/edición vertical aún no está conectado a la interfaz ni a un pipeline real de salida 9:16. El servicio sigue rechazando formatos verticales/mixtos hasta disponer de dos compositores/encoders. No hay prueba física en Motorola ni APK Release.

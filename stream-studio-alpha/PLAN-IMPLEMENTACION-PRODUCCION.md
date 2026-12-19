@@ -77,6 +77,7 @@ Aceptación: prueba privada de emisión con sincronía A/V y fallos inducidos; n
 ### Bloque D — Dual Canvas y multistream
 - [Base de contrato] Perfiles tipados 1280×720 y 720×1280; destinos agrupados por formato y rechazo seguro mientras el servicio solo disponga de un compositor.
 - [Base de audio] Fan-out PCM a varios `GetMicrophoneData` independientes, con bloque PCM y timestamp compartidos; se conserva el mezclador actual de una salida.
+- [Base de composición] Cada preset guarda una composición horizontal y otra vertical independientes, con geometría, orden, bloqueo, visibilidad, opacidad, rotación, proporción de fuente y crop; esquema v1 migra a v2. Los IDs de fuentes se reatan por ID exacto o tipo único, sin elegir arbitrariamente fuentes duplicadas.
 - Dos composiciones independientes: 1280x720 y 720x1280.
 - Fuentes decodificadas compartidas cuando sea posible, transformaciones por lienzo y encoder independiente por formato.
 - Destinos agrupados por formato/perfil compatible; no forzar resolución o bitrate únicos cuando los destinos difieran.
