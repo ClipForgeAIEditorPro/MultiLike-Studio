@@ -2,6 +2,9 @@ name: Core Windows
 on:
   push:
     branches: ['studio/core-engine']
+    paths:
+      - 'stream-studio-alpha/windows/**'
+      - '.github/workflows/core-windows.yml'
   workflow_dispatch:
 jobs:
   native-core:
