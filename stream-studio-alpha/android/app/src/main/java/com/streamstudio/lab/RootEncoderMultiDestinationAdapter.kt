@@ -31,10 +31,16 @@ internal class RootEncoderMultiDestinationAdapter(
     private val indexById = destinations.mapIndexed { index, destination -> destination.id to index }.toMap()
     private val activeIds = LinkedHashSet<String>()
     private val retryAttempts = destinations.associate { it.id to 0 }.toMutableMap()
+    private var videoPrepared = false
+    private var audioPrepared = false
     private val engine: MultiStream
 
     init {
-        val checkers = destinations.map { destination ->
+        require(BroadcastDestinationPolicy.outputGroupCount(destinations) == 1) {
+            "A MultiStream adapter can only contain destinations from one output group."
+        }
+
+        val checkers: Array<ConnectChecker> = destinations.map<BroadcastDestination, ConnectChecker> { destination ->
             object : ConnectChecker {
                 override fun onConnectionStarted(url: String) {
                     // URL may contain a private stream key; never forward or log it.
@@ -42,7 +48,14 @@ internal class RootEncoderMultiDestinationAdapter(
                 }
 
                 override fun onConnectionSuccess() {
-                    synchronized(lock) { retryAttempts[destination.id] = 0 }
+                    synchronized(lock) {
+                        retryAttempts[destination.id] = 0
+                        val index = indexById.getValue(destination.id)
+                        runCatching {
+                            (engine.getStreamClient(MultiType.RTMP, index) as RtmpStreamClient)
+                                .setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
+                        }
+                    }
                     updateStatus(destination.id, DestinationState.LIVE, "En directo")
                 }
 
@@ -65,10 +78,12 @@ internal class RootEncoderMultiDestinationAdapter(
                 override fun onAuthSuccess() = Unit
 
                 override fun onNewBitrate(bitrate: Long) {
-                    listener.onDestinationBitrate(
-                        destination.id,
-                        (bitrate / 1000L).coerceAtLeast(0L)
-                    )
+                    runCatching {
+                        listener.onDestinationBitrate(
+                            destination.id,
+                            (bitrate / 1000L).coerceAtLeast(0L)
+                        )
+                    }
                 }
             }
         }.toTypedArray()
@@ -83,8 +98,11 @@ internal class RootEncoderMultiDestinationAdapter(
         }
     }
 
-    fun prepareVideo(width: Int, height: Int, bitrate: Int, fps: Int): Boolean =
-        engine.prepareVideo(width, height, bitrate, fps)
+    fun prepareVideo(width: Int, height: Int, bitrate: Int, fps: Int): Boolean {
+        val prepared = engine.prepareVideo(width, height, bitrate, fps)
+        synchronized(lock) { videoPrepared = prepared }
+        return prepared
+    }
 
     fun prepareAudio(
         sampleRate: Int,
@@ -92,11 +110,16 @@ internal class RootEncoderMultiDestinationAdapter(
         bitrate: Int,
         echoCanceler: Boolean = false,
         noiseSuppressor: Boolean = false
-    ): Boolean = engine.prepareAudio(sampleRate, stereo, bitrate, echoCanceler, noiseSuppressor)
+    ): Boolean {
+        val prepared = engine.prepareAudio(sampleRate, stereo, bitrate, echoCanceler, noiseSuppressor)
+        synchronized(lock) { audioPrepared = prepared }
+        return prepared
+    }
 
     fun startDestination(destinationId: String) {
         val index = indexById[destinationId] ?: throw IllegalArgumentException("Unknown destination.")
         synchronized(lock) {
+            check(videoPrepared && audioPrepared) { "Video and audio must be prepared before starting." }
             check(destinationId !in activeIds) { "Destination is already active." }
             registry.markConnecting(destinationId)
             activeIds.add(destinationId)
@@ -148,28 +171,46 @@ internal class RootEncoderMultiDestinationAdapter(
 
     private fun handleConnectionFailure(destinationId: String, reason: String) {
         val index = indexById[destinationId] ?: return
-        val attempt = synchronized(lock) { retryAttempts[destinationId] ?: 0 }
-        if (RtmpRetryPolicy.isRetryable(reason) && attempt < RtmpRetryPolicy.MAX_ATTEMPTS) {
-            val delay = RtmpRetryPolicy.delayMs(attempt)
-            synchronized(lock) {
-                val current = registry.status(destinationId)
-                if (current.state == DestinationState.CONNECTING ||
-                    current.state == DestinationState.LIVE ||
-                    current.state == DestinationState.RETRYING) {
+        val shouldRetry = synchronized(lock) {
+            val current = registry.status(destinationId)
+            if (current.state != DestinationState.CONNECTING &&
+                current.state != DestinationState.LIVE &&
+                current.state != DestinationState.RETRYING) {
+                false
+            } else {
+                val attempt = retryAttempts[destinationId] ?: 0
+                if (!RtmpRetryPolicy.isRetryable(reason) || attempt >= RtmpRetryPolicy.MAX_ATTEMPTS) {
+                    false
+                } else {
+                    val delay = RtmpRetryPolicy.delayMs(attempt)
                     registry.markRetrying(
                         destinationId,
                         "Reintentando (${attempt + 1}/${RtmpRetryPolicy.MAX_ATTEMPTS})…"
                     )
                     retryAttempts[destinationId] = attempt + 1
+                    retryDelays[destinationId] = delay
+                    true
                 }
             }
-            publish(destinationId)
-            val canRetry = runCatching {
-                engine.getStreamClient(MultiType.RTMP, index).reTry(delay, reason)
-            }.getOrDefault(false)
-            if (canRetry) return
         }
-        failDestination(destinationId, "No se pudo conectar. Revisa la red o las credenciales.")
+        if (!shouldRetry) {
+            val current = registry.status(destinationId)
+            if (current.state == DestinationState.CONNECTING ||
+                current.state == DestinationState.LIVE ||
+                current.state == DestinationState.RETRYING) {
+                failDestination(destinationId, "No se pudo conectar. Revisa la red o las credenciales.")
+            }
+            return
+        }
+
+        publish(destinationId)
+        val delay = synchronized(lock) { retryDelays[destinationId] ?: RtmpRetryPolicy.delayMs(0) }
+        val canRetry = runCatching {
+            engine.getStreamClient(MultiType.RTMP, index).reTry(delay, reason)
+        }.getOrDefault(false)
+        if (!canRetry) {
+            failDestination(destinationId, "No se pudo conectar. Revisa la red o las credenciales.")
+        }
     }
 
     private fun failDestination(destinationId: String, message: String) {
@@ -201,11 +242,13 @@ internal class RootEncoderMultiDestinationAdapter(
     }
 
     private fun publish(destinationId: String) {
-        listener.onDestinationStatus(registry.status(destinationId))
+        runCatching { listener.onDestinationStatus(registry.status(destinationId)) }
     }
 
     private fun stopSharedEncoderIfIdle() {
         val shouldStop = synchronized(lock) { activeIds.isEmpty() && engine.isStreaming }
         if (shouldStop) runCatching { engine.stopStream() }
     }
+
+    private val retryDelays = destinations.associate { it.id to 0L }.toMutableMap()
 }
