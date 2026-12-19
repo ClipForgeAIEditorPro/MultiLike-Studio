@@ -19,7 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.gl.render.filters.\`object\`.SurfaceFilterRender
+import com.pedro.encoder.input.gl.render.filters.`object`.SurfaceFilterRender
 import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.library.util.streamclient.RtmpStreamClient
@@ -163,7 +163,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 applicationContext,
                 input.kind,
                 input.streamUrl,
-                audioSource ?: throw IllegalStateException("Audio mixer is unavailable.")
+                audioSource?.mixer ?: throw IllegalStateException("Audio mixer is unavailable.")
             ) { error ->
                 mainHandler.post {
                     publishStatus("Audio de laptop no disponible: " + error.take(90))
