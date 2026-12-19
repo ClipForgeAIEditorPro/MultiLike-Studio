@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.view.Surface
+import java.io.File
 import androidx.media3.common.util.UnstableApi
 import com.pedro.library.base.StreamBase
 import org.json.JSONObject
@@ -49,12 +50,16 @@ class SceneBroadcastService : Service() {
     private var audioBus: PcmMixAudioBus? = null
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
     private var outputPreviewSurface: Surface? = null
+    private val diagnosticsHistory by lazy {
+        SceneDiagnosticsHistoryStore(File(filesDir, DIAGNOSTICS_HISTORY_FILE))
+    }
 
     private val diagnosticsPoll = object : Runnable {
         override fun run() {
             val current = pipelineSet ?: return
             val snapshot = runCatching { current.diagnosticsSnapshot() }
                 .getOrElse { "Diagnóstico de emisión no disponible temporalmente." }
+            runCatching { diagnosticsHistory.append(System.currentTimeMillis(), snapshot) }
             sendBroadcast(
                 Intent(ACTION_DIAGNOSTICS).apply {
                     setPackage(packageName)
@@ -82,6 +87,17 @@ class SceneBroadcastService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopScene()
+            }
+            ACTION_EXPORT_DIAGNOSTICS -> {
+                val report = runCatching { diagnosticsHistory.export() }
+                    .getOrElse { "No se pudo leer el registro de rendimiento." }
+                sendBroadcast(
+                    Intent(ACTION_DIAGNOSTICS_EXPORT_READY).apply {
+                        setPackage(packageName)
+                        putExtra(EXTRA_DIAGNOSTICS_HISTORY, report)
+                    }
+                )
+                if (!foreground) stopSelf(startId)
             }
             ACTION_SET_VOLUME -> {
                 val kind = intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty()
@@ -153,6 +169,7 @@ class SceneBroadcastService : Service() {
         val destinations = parseBroadcastDestinations(destinationsJson, endpoint)
         val outputGroups = SceneOutputRoutingPolicy.groupDestinations(destinations)
         stopPipelineOnly()
+        runCatching { diagnosticsHistory.reset() }
 
         val request = parseSceneRequest(configJson)
         val compositionsByProfile = request.canvasCompositions.associateBy { it.profile }
@@ -602,6 +619,9 @@ class SceneBroadcastService : Service() {
         const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
         const val ACTION_DIAGNOSTICS = "com.streamstudio.lab.scene.DIAGNOSTICS"
         const val EXTRA_DIAGNOSTICS = "scene.diagnostics"
+        const val ACTION_EXPORT_DIAGNOSTICS = "com.streamstudio.lab.scene.EXPORT_DIAGNOSTICS"
+        const val ACTION_DIAGNOSTICS_EXPORT_READY = "com.streamstudio.lab.scene.DIAGNOSTICS_EXPORT_READY"
+        const val EXTRA_DIAGNOSTICS_HISTORY = "scene.diagnostics.history"
         const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
         const val EXTRA_DESTINATIONS_JSON = "scene.destinations.json"
@@ -631,6 +651,7 @@ class SceneBroadcastService : Service() {
         private const val STATUS_LIVE = "live"
         private const val STATUS_PREVIEW_PROFILE = PREF_PREVIEW_PROFILE
         private const val DIAGNOSTICS_INTERVAL_MS = 3_000L
+        private const val DIAGNOSTICS_HISTORY_FILE = "dual-canvas-performance.txt"
         private const val CHANNEL_ID = "multilike_scene"
         private const val NOTIFICATION_ID = 7311
         private const val STOP_REQUEST_CODE = 7312

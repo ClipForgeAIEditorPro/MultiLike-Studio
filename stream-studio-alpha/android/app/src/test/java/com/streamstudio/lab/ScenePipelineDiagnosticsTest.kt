@@ -75,12 +75,24 @@ class ScenePipelineDiagnosticsTest {
             SceneDevicePerformanceSample(null, false, 0),
             listOf(canvasWithDrops)
         )
+        val cpuCanvas = SceneCanvasPerformanceSample(
+            label = "Horizontal", 1280, 720, 30, 2_500, null, 1, emptyList()
+        )
         val cpuRecommendation = ScenePerformanceRecommendationPolicy.recommend(
             SceneDevicePerformanceSample(null, false, 0, appCpuPercent = 82.0),
-            emptyList()
+            listOf(cpuCanvas)
         )
         assertTrue(dropRecommendation.startsWith("REVISAR DECODIFICACIÓN"))
         assertTrue(cpuRecommendation.startsWith("REVISAR CPU"))
+    }
+
+    @Test
+    fun idleDiagnosticsDoNotClaimThatStreamingIsStable() {
+        val recommendation = ScenePerformanceRecommendationPolicy.recommend(
+            SceneDevicePerformanceSample(null, false, 0),
+            emptyList()
+        )
+        assertTrue(recommendation.startsWith("SIN EMISIÓN ACTIVA"))
     }
 
     @Test

@@ -3,6 +3,8 @@ package com.streamstudio.lab
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,6 +32,7 @@ import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -70,6 +73,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var captureHealth: TextView
     private lateinit var pipelineHealth: TextView
+    private lateinit var exportDiagnosticsButton: Button
     private lateinit var audioList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var serverInput: EditText
@@ -163,6 +167,17 @@ class SceneEditorActivity : Activity() {
                 SceneBroadcastService.ACTION_DIAGNOSTICS -> {
                     pipelineHealth.text = intent.getStringExtra(SceneBroadcastService.EXTRA_DIAGNOSTICS)
                         ?: "Diagnóstico de emisión no disponible."
+                    return
+                }
+                SceneBroadcastService.ACTION_DIAGNOSTICS_EXPORT_READY -> {
+                    val report = intent.getStringExtra(SceneBroadcastService.EXTRA_DIAGNOSTICS_HISTORY).orEmpty()
+                    if (report.isBlank()) {
+                        Toast.makeText(this@SceneEditorActivity, "No hay registro para copiar.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("MultiLike · diagnóstico", report))
+                        Toast.makeText(this@SceneEditorActivity, "Registro copiado. Pégalo para revisarlo.", Toast.LENGTH_LONG).show()
+                    }
                     return
                 }
                 SceneBroadcastService.ACTION_PREVIEW_READY -> {
@@ -279,6 +294,13 @@ class SceneEditorActivity : Activity() {
             maxLines = 20
         }
         root.addView(pipelineHealth)
+        exportDiagnosticsButton = Button(this).apply {
+            text = "Copiar registro de prueba (hasta 60 min)"
+            setOnClickListener { requestDiagnosticsHistoryExport() }
+        }
+        root.addView(exportDiagnosticsButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
+        ).apply { bottomMargin = dp(6) })
 
         val scenePresetBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2179,6 +2201,16 @@ class SceneEditorActivity : Activity() {
             .show()
     }
 
+    private fun requestDiagnosticsHistoryExport() {
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_EXPORT_DIAGNOSTICS
+        }
+        runCatching { startService(intent) }
+            .onFailure {
+                Toast.makeText(this, "No se pudo abrir el registro de rendimiento.", Toast.LENGTH_SHORT).show()
+            }
+    }
+
     private fun updateScenePresetButtons() {
         val canEdit = canEditHorizontalLayout()
         if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty() && canEdit
@@ -2460,6 +2492,7 @@ class SceneEditorActivity : Activity() {
         val filter = IntentFilter().apply {
             addAction(SceneBroadcastService.ACTION_STATUS)
             addAction(SceneBroadcastService.ACTION_DIAGNOSTICS)
+            addAction(SceneBroadcastService.ACTION_DIAGNOSTICS_EXPORT_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_FAILED)
         }

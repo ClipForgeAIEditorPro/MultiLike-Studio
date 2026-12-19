@@ -76,6 +76,9 @@ internal object ScenePerformanceRecommendationPolicy {
         if (device.lowMemory == true) {
             return "REDUCIR CARGA: Android informa poca memoria disponible. Cierra otras apps y reduce fuentes."
         }
+        if (canvases.isEmpty()) {
+            return "SIN EMISIÓN ACTIVA: no hay salidas para evaluar todavía."
+        }
 
         val weakOutput = canvases.any { canvas ->
             val fps = canvas.actualOutputFps

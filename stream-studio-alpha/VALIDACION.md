@@ -169,3 +169,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - La política prioriza la seguridad térmica y la presión de memoria antes de sugerir cambios de encoder o decodificación. No reinicia ni modifica una transmisión activa.
 - Pruebas unitarias cubren cada umbral, prioridad y el contador de cuadros por ventana.
 - Los umbrales son heurísticas conservadoras para orientar la prueba; deben ajustarse con registros del Edge 50 Fusion, no se consideran calibrados para ese equipo hasta completar la prueba física.
+
+
+
+## Registro exportable de aceptación de rendimiento
+- El servicio conserva en almacenamiento privado de la app hasta 1.200 muestras cada 3 segundos (aproximadamente 60 minutos por sesión). El historial continúa acumulándose aunque la Activity salga de primer plano; el registro no contiene claves RTMP ni URLs de fuentes.
+- Un botón `Copiar registro de prueba` solicita al servicio el historial guardado y lo copia al portapapeles del teléfono, incluso después de detener la emisión.
+- Cada nueva sesión comienza con un archivo de registro vacío. El historial está limitado a una sesión y no crece indefinidamente.
+- Las pruebas verifican límite de muestras, comienzo limpio de nueva sesión y respuesta cuando no hay una sesión registrada.
+- La recomendación de rendimiento indica explícitamente cuando no hay emisión activa, en lugar de declarar la carga estable sin salidas.
