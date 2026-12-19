@@ -52,7 +52,8 @@ class SceneEditorActivity : Activity() {
 
     private data class PendingBroadcastStart(
         val endpoint: String,
-        val sceneConfig: String
+        val sceneConfig: String,
+        val destinationsJson: String
     )
 
     private val worker = Executors.newSingleThreadExecutor()
@@ -65,6 +66,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var refreshButton: Button
     private lateinit var serverInput: EditText
     private lateinit var keyInput: EditText
+    private lateinit var additionalDestinationsInput: EditText
     private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
@@ -267,6 +269,26 @@ class SceneEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
         ).apply { topMargin = dp(6) })
 
+        additionalDestinationsInput = EditText(this).apply {
+            isSaveEnabled = false
+            hint = "Destinos extra (servidor RTMP|clave), uno por línea · hasta 3"
+            textSize = 12f
+            setSingleLine(false)
+            minLines = 2
+            maxLines = 3
+            gravity = android.view.Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.rgb(135, 145, 162))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setBackgroundColor(Color.rgb(31, 35, 44))
+        }
+        root.addView(additionalDestinationsInput, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(72)
+        ).apply { topMargin = dp(6) })
+
         val broadcastButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
@@ -286,7 +308,7 @@ class SceneEditorActivity : Activity() {
         ).apply { topMargin = dp(4) })
 
         root.addView(label(
-            "La clave solo permanece en memoria durante el inicio. La salida RTMP usa el lienzo compuesto, no la interfaz del teléfono.",
+            "La clave solo permanece en memoria durante el inicio. Para multistream, añade un destino por línea con formato servidor RTMP|clave; todos comparten este mismo lienzo.",
             10f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(4), 0, 0) })
@@ -499,6 +521,46 @@ class SceneEditorActivity : Activity() {
             return
         }
 
+        val destinationItems = org.json.JSONArray().put(
+            JSONObject()
+                .put("id", "primary")
+                .put("displayName", "Destino principal")
+                .put("endpoint", endpoint)
+                .put("outputGroupId", "program-main")
+        )
+        val extraLines = additionalDestinationsInput.text?.toString().orEmpty()
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (extraLines.size > 3) {
+            status.text = "Puedes añadir como máximo tres destinos adicionales."
+            keyInput.text?.clear()
+            additionalDestinationsInput.text?.clear()
+            return
+        }
+        try {
+            extraLines.forEachIndexed { index, line ->
+                val parts = line.split("|", limit = 2)
+                require(parts.size == 2) {
+                    "Cada destino extra debe tener el formato servidor RTMP|clave."
+                }
+                val extraEndpoint = RtmpEndpointBuilder.build(parts[0], parts[1])
+                destinationItems.put(
+                    JSONObject()
+                        .put("id", "destination-${index + 2}")
+                        .put("displayName", "Destino ${index + 2}")
+                        .put("endpoint", extraEndpoint)
+                        .put("outputGroupId", "program-main")
+                )
+            }
+        } catch (error: IllegalArgumentException) {
+            status.text = error.message ?: "Revisa los destinos adicionales."
+            keyInput.text?.clear()
+            additionalDestinationsInput.text?.clear()
+            return
+        }
+
         val videoInputs = layers.map { layer ->
             val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
             JSONObject()
@@ -532,7 +594,8 @@ class SceneEditorActivity : Activity() {
             .put("systemVolume", systemVolume)
 
         persistLayouts()
-        pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString())
+        val destinationsJson = if (destinationItems.length() > 1) destinationItems.toString() else ""
+        pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString(), destinationsJson)
         startBroadcastButton.isEnabled = false
         stopBroadcastButton.isEnabled = true
         refreshButton.isEnabled = false
@@ -547,6 +610,7 @@ class SceneEditorActivity : Activity() {
             action = SceneBroadcastService.ACTION_START
             putExtra(SceneBroadcastService.EXTRA_ENDPOINT, pending.endpoint)
             putExtra(SceneBroadcastService.EXTRA_SCENE_CONFIG, pending.sceneConfig)
+            putExtra(SceneBroadcastService.EXTRA_DESTINATIONS_JSON, pending.destinationsJson)
             putExtra(SceneBroadcastService.EXTRA_PREVIEW_SURFACE, surface)
             putExtra(SceneBroadcastService.EXTRA_PREVIEW_WIDTH, width.coerceAtLeast(1))
             putExtra(SceneBroadcastService.EXTRA_PREVIEW_HEIGHT, height.coerceAtLeast(1))
@@ -564,6 +628,7 @@ class SceneEditorActivity : Activity() {
                 startService(intent)
             }
             keyInput.text?.clear()
+            additionalDestinationsInput.text?.clear()
             broadcastActive = true
             startBroadcastButton.isEnabled = false
             stopBroadcastButton.isEnabled = true
@@ -571,6 +636,7 @@ class SceneEditorActivity : Activity() {
             status.text = "Preparando la emisión y su monitor compuesto…"
         } catch (error: Exception) {
             keyInput.text?.clear()
+            additionalDestinationsInput.text?.clear()
             broadcastActive = false
             stopBroadcastButton.isEnabled = false
             startBroadcastButton.isEnabled = layers.isNotEmpty()
