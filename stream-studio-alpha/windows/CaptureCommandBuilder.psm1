@@ -12,9 +12,9 @@ function New-MultiLikeSourceStreamPath {
 
 function Resolve-MultiLikeCaptureProfile {
     [CmdletBinding()]
-    param([string]$Profile = 'balanced')
+    param([string]$CaptureProfile = 'balanced')
 
-    switch ($Profile.ToLowerInvariant()) {
+    switch ($CaptureProfile.ToLowerInvariant()) {
         'performance' {
             return [pscustomobject]@{ id='performance'; fps=30; height=540; videoBitrateKbps=1500 }
         }

@@ -5,9 +5,9 @@ Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 $id = 'src-0123456789abcdefabcd'
 $path = New-MultiLikeSourceStreamPath -SourceId $id
 
-$performance = Resolve-MultiLikeCaptureProfile -Profile 'performance'
-$balanced = Resolve-MultiLikeCaptureProfile -Profile 'balanced'
-$quality = Resolve-MultiLikeCaptureProfile -Profile 'quality'
+$performance = Resolve-MultiLikeCaptureProfile -CaptureProfile 'performance'
+$balanced = Resolve-MultiLikeCaptureProfile -CaptureProfile 'balanced'
+$quality = Resolve-MultiLikeCaptureProfile -CaptureProfile 'quality'
 if ($performance.height -ne 540 -or $performance.fps -ne 30 -or $performance.videoBitrateKbps -ne 1500) {
     throw 'Performance profile values changed unexpectedly.'
 }
@@ -18,7 +18,7 @@ if ($quality.height -ne 1080 -or $quality.fps -ne 30 -or $quality.videoBitrateKb
     throw 'Quality profile values changed unexpectedly.'
 }
 $invalidProfile = $false
-try { Resolve-MultiLikeCaptureProfile -Profile 'ultra' | Out-Null } catch { $invalidProfile = $true }
+try { Resolve-MultiLikeCaptureProfile -CaptureProfile 'ultra' | Out-Null } catch { $invalidProfile = $true }
 if (-not $invalidProfile) { throw 'Unknown capture profiles must be rejected.' }
 if ($path -ne $id) { throw 'Source RTSP path is not stable.' }
 
