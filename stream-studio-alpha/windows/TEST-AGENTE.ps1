@@ -55,7 +55,9 @@ try {
         '$Process.WaitForExit(4000)',
         "'stalled'",
         "'starting'",
-        'startupAgeSeconds -le 8'
+        'startupAgeSeconds -le 8',
+        '(Get-Date).AddSeconds(15)',
+        'La fuente no entregó fotogramas o audio en 15 segundos.'
     )) {
         if (-not $agentSource.Contains($requiredText)) {
             throw "The local agent is missing worker lifecycle protection: $requiredText"
