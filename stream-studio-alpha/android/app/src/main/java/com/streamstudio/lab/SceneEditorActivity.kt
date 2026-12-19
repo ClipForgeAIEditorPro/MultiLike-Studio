@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -33,6 +32,7 @@ import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -169,17 +169,6 @@ class SceneEditorActivity : Activity() {
                         ?: "Diagnóstico de emisión no disponible."
                     return
                 }
-                SceneBroadcastService.ACTION_DIAGNOSTICS_EXPORT_READY -> {
-                    val report = intent.getStringExtra(SceneBroadcastService.EXTRA_DIAGNOSTICS_HISTORY).orEmpty()
-                    if (report.isBlank()) {
-                        Toast.makeText(this@SceneEditorActivity, "No hay registro para copiar.", Toast.LENGTH_SHORT).show()
-                    } else {
-                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("MultiLike · diagnóstico", report))
-                        Toast.makeText(this@SceneEditorActivity, "Registro copiado. Pégalo para revisarlo.", Toast.LENGTH_LONG).show()
-                    }
-                    return
-                }
                 SceneBroadcastService.ACTION_PREVIEW_READY -> {
                     showComposedOutputPreview(
                         intent.getStringExtra(SceneBroadcastService.EXTRA_PREVIEW_PROFILE)
@@ -295,8 +284,8 @@ class SceneEditorActivity : Activity() {
         }
         root.addView(pipelineHealth)
         exportDiagnosticsButton = Button(this).apply {
-            text = "Copiar registro de prueba (hasta 60 min)"
-            setOnClickListener { requestDiagnosticsHistoryExport() }
+            text = "Compartir registro de prueba (hasta 60 min)"
+            setOnClickListener { shareDiagnosticsHistory() }
         }
         root.addView(exportDiagnosticsButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
@@ -2201,14 +2190,30 @@ class SceneEditorActivity : Activity() {
             .show()
     }
 
-    private fun requestDiagnosticsHistoryExport() {
-        val intent = Intent(this, SceneBroadcastService::class.java).apply {
-            action = SceneBroadcastService.ACTION_EXPORT_DIAGNOSTICS
+    private fun shareDiagnosticsHistory() {
+        val file = File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH)
+        if (!file.exists() || file.length() == 0L) {
+            Toast.makeText(this, "No hay un registro guardado. Realiza primero una prueba.", Toast.LENGTH_SHORT).show()
+            return
         }
-        runCatching { startService(intent) }
-            .onFailure {
-                Toast.makeText(this, "No se pudo abrir el registro de rendimiento.", Toast.LENGTH_SHORT).show()
+        runCatching {
+            val uri = FileProvider.getUriForFile(
+                this,
+                packageName + ".diagnostics.provider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "MultiLike Studio · registro de rendimiento")
+                putExtra(Intent.EXTRA_TEXT, "Registro local de rendimiento de MultiLike Studio.")
+                clipData = ClipData.newUri(contentResolver, "MultiLike performance log", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            startActivity(Intent.createChooser(sendIntent, "Compartir registro de rendimiento"))
+        }.onFailure {
+            Toast.makeText(this, "No se pudo compartir el registro de rendimiento.", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateScenePresetButtons() {
@@ -2492,7 +2497,6 @@ class SceneEditorActivity : Activity() {
         val filter = IntentFilter().apply {
             addAction(SceneBroadcastService.ACTION_STATUS)
             addAction(SceneBroadcastService.ACTION_DIAGNOSTICS)
-            addAction(SceneBroadcastService.ACTION_DIAGNOSTICS_EXPORT_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_FAILED)
         }

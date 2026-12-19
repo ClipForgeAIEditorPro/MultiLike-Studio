@@ -54,5 +54,6 @@ internal class SceneDiagnosticsHistoryStore(
 
     companion object {
         const val MAX_RECORDS = 1_200
+        const val FILE_RELATIVE_PATH = "diagnostics/dual-canvas-performance.txt"
     }
 }
