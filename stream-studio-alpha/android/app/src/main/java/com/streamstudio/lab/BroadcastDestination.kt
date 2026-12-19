@@ -65,7 +65,7 @@ internal object BroadcastDestinationPolicy {
                 uri.scheme.equals("rtmps", ignoreCase = true)) &&
                 !uri.host.isNullOrBlank() &&
                 uri.userInfo == null &&
-                uri.port in -1..65535 &&
+                (uri.port == -1 || uri.port in 1..65535) &&
                 uri.rawQuery == null &&
                 uri.rawFragment == null
         }.getOrDefault(false)
