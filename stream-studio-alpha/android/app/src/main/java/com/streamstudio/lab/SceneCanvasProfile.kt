@@ -27,8 +27,8 @@ internal data class SceneOutputGroup(
 
 /**
  * Routing contract for independent horizontal and vertical output pipelines.
- * The current live service still has one compositor, so it must fail closed
- * until the two-compositor/encoder path is integrated.
+ * Destinations in the same canvas profile share one encoded program, while
+ * different profiles always use separate GL and encoder pipelines.
  */
 internal object SceneOutputRoutingPolicy {
     const val MAX_CANVAS_OUTPUTS = 2
@@ -50,17 +50,5 @@ internal object SceneOutputRoutingPolicy {
             }
             SceneOutputGroup(profile, groupIds.single(), items.toList())
         }
-    }
-
-    fun requireCurrentServiceGroup(destinations: List<BroadcastDestination>): SceneOutputGroup {
-        val groups = groupDestinations(destinations)
-        require(groups.size == 1) {
-            "Dual Canvas requiere dos compositores independientes; esta versión aún no los activa."
-        }
-        val group = groups.single()
-        require(group.profile == SceneCanvasProfile.LANDSCAPE_16_9) {
-            "La salida vertical aún no está conectada al compositor de emisión."
-        }
-        return group
     }
 }

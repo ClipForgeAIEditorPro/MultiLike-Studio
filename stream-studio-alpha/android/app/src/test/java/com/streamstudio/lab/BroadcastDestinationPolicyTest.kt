@@ -128,24 +128,19 @@ class SceneOutputRoutingPolicyTest {
     }
 
     @Test
-    fun currentServiceAcceptsOnlyOneLandscapeComposition() {
-        val horizontal = listOf(
+    fun independentLandscapeAndPortraitGroupsAreBothAccepted() {
+        val destinations = listOf(
             destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9),
-            destination("twitch", SceneCanvasProfile.LANDSCAPE_16_9)
-        )
-        assertEquals(
-            SceneCanvasProfile.LANDSCAPE_16_9,
-            SceneOutputRoutingPolicy.requireCurrentServiceGroup(horizontal).profile
+            destination("twitch", SceneCanvasProfile.LANDSCAPE_16_9),
+            destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16)
         )
 
-        val mixed = horizontal + destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16)
-        assertThrows(IllegalArgumentException::class.java) {
-            SceneOutputRoutingPolicy.requireCurrentServiceGroup(mixed)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            SceneOutputRoutingPolicy.requireCurrentServiceGroup(
-                listOf(destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16))
-            )
-        }
+        val groups = SceneOutputRoutingPolicy.groupDestinations(destinations)
+
+        assertEquals(2, groups.size)
+        assertEquals(SceneCanvasProfile.LANDSCAPE_16_9, groups[0].profile)
+        assertEquals(SceneCanvasProfile.PORTRAIT_9_16, groups[1].profile)
+        assertEquals(listOf("youtube", "twitch"), groups[0].destinations.map { it.id })
+        assertEquals(listOf("tiktok"), groups[1].destinations.map { it.id })
     }
 }

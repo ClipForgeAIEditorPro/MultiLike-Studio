@@ -78,10 +78,27 @@ internal class SceneOutputPipelineSet(
             ?: runtimes.values.firstOrNull()?.stream
 
     val allFailed: Boolean
-        get() = runtimes.isNotEmpty() && runtimes.values.all { it.isFailed || it.isClosing }
+        get() = runtimes.isNotEmpty() && runtimes.values.all { runtime ->
+            runtime.isFailed || runtime.isClosing ||
+                (runtime.multiDestinationAdapter?.snapshot()?.none { status ->
+                    status.state == DestinationState.CONNECTING ||
+                        status.state == DestinationState.LIVE ||
+                        status.state == DestinationState.RETRYING
+                } == true && runtime.isStarted)
+        }
 
     val hasHealthyOutput: Boolean
-        get() = runtimes.values.any { !it.isFailed && !it.isClosing && it.isStarted }
+        get() = runtimes.values.any { runtime ->
+            if (runtime.isFailed || runtime.isClosing || !runtime.isStarted) {
+                false
+            } else {
+                runtime.multiDestinationAdapter?.snapshot()?.any { status ->
+                    status.state == DestinationState.CONNECTING ||
+                        status.state == DestinationState.LIVE ||
+                        status.state == DestinationState.RETRYING
+                } ?: (runtime.isConnecting || runtime.isLive)
+            }
+        }
 
     init {
         require(groups.isNotEmpty() && groups.size <= SceneOutputRoutingPolicy.MAX_CANVAS_OUTPUTS) {
@@ -145,6 +162,14 @@ internal class SceneOutputPipelineSet(
                 if (adapter != null) {
                     runtime.group.destinations.forEach { destination ->
                         runCatching { adapter.startDestination(destination.id) }
+                    }
+                    val active = adapter.snapshot().any { status ->
+                        status.state == DestinationState.CONNECTING ||
+                            status.state == DestinationState.LIVE ||
+                            status.state == DestinationState.RETRYING
+                    }
+                    if (!active) {
+                        failRuntime(runtime, "No se pudo iniciar ningún destino de ${runtime.group.profile.label}.")
                     }
                 } else {
                     val endpoint = runtime.group.destinations.single().endpoint
@@ -503,6 +528,9 @@ internal class SceneOutputPipelineSet(
     private fun releaseRuntime(runtime: Runtime) {
         if (runtime.isClosing) return
         runtime.isClosing = true
+        runtime.isStarted = false
+        runtime.isConnecting = false
+        runtime.isLive = false
         runtime.videoPlayers.forEach { player ->
             runCatching { player.stop() }
             runCatching { player.release() }

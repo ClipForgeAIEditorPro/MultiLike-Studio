@@ -12,16 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.view.Surface
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.Renderer
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import com.pedro.library.base.StreamBase
 import org.json.JSONObject
 
@@ -62,9 +53,6 @@ class SceneBroadcastService : Service() {
     private var previewAttachGeneration = 0
     private var previewAttachRunnable: Runnable? = null
     private var foreground = false
-    private var reconnectAllowed = false
-    private var reconnectAttempts = 0
-    private var terminalFailure = false
 
     override fun onCreate() {
         super.onCreate()
@@ -416,8 +404,7 @@ class SceneBroadcastService : Service() {
     }
 
     private fun updateLiveVideoLayer(intent: Intent) {
-        val current = stream ?: return
-        if (!current.isStreaming) return
+        if (pipelineSet == null) return
 
         val sourceId = intent.getStringExtra(EXTRA_LAYER_SOURCE_ID).orEmpty()
         if (!sourceId.matches(Regex("src-[0-9a-f]{20}"))) return
@@ -445,6 +432,7 @@ class SceneBroadcastService : Service() {
         val profile = intent.getStringExtra(EXTRA_LAYER_CANVAS_PROFILE)
             ?.takeIf { it.isNotBlank() }
             ?.let { runCatching { SceneCanvasProfile.fromId(it) }.getOrNull() }
+            ?: SceneCanvasProfile.LANDSCAPE_16_9
         pipelineSet?.updateLayer(sourceId, layout, profile)
     }
 
