@@ -1,5 +1,7 @@
 # PowerShell 5.1 integration test: import and invoke the exact capture builder.
 $ErrorActionPreference = 'Stop'
+# Reproduce the exact import order used by CAPTURA-FUENTE.ps1.
+Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
 $modulePath = Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'
 Import-Module $modulePath -Force -ErrorAction Stop
 
