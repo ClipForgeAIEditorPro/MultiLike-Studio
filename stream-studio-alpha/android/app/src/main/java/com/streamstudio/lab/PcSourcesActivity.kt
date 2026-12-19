@@ -275,7 +275,7 @@ class PcSourcesActivity : Activity() {
                     val progressText = when {
                         progress == null -> "Rendimiento: esperando métricas de FFmpeg"
                         stale -> "Métricas desactualizadas · última señal hace " +
-                            (progress.ageSeconds ?: 0) + " s"
+                            (progress?.ageSeconds ?: 0) + " s"
                         else -> buildString {
                             append("Medición de FFmpeg")
                             progress.fps?.let {
