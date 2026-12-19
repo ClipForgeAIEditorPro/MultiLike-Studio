@@ -1,6 +1,6 @@
-# MultiLike Studio — laboratorio 0.11
+# MultiLike Studio — laboratorio 0.12
 
-El flujo principal del producto es **Laptop → Celular → Plataforma**: Windows aporta por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; Android actúa como director, compone la escena y genera la emisión final. La cámara del teléfono queda como modo opcional, no como requisito. El laboratorio 0.11 ya enumera fuentes Windows, permite iniciar/detener capturas individuales desde Android y previsualiza hasta dos señales de vídeo RTSP en un lienzo: juego/ventana de fondo y webcam flotante. Puedes arrastrar capas, cambiar tamaño con dos dedos y guardar su posición. Esta vista todavía no es la señal final RTMP: mezcla de audio, compositor conectado al encoder y salida pública de esa escena siguen en construcción. El modo RTMP desde cámara/pantalla del teléfono es autónomo y secundario. El emisor Android 0.8 selecciona automáticamente el primer perfil que prepara (720p30 → 540p30 → 480p30 → 360p30), con reconexión RTMP acotada a cinco intentos. En Android 10+ el modo de pantalla intenta mezclar micrófono y audio interno de aplicaciones que permitan AudioPlaybackCapture. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+El flujo principal es **Laptop → Celular → Plataforma**. Windows captura por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; el teléfono recibe esas señales, organiza las capas y es quien compone, mezcla y codifica el directo. La cámara del celular queda como modo opcional. En 0.12, el editor Android ya conecta hasta dos fuentes de vídeo RTSP a un compositor OpenGL/RootEncoder, incorpora el audio de laptop a un mezclador PCM estéreo con niveles independientes y permite iniciar/detener una salida RTMP/RTMPS desde el propio celular. La salida actual es un único destino por sesión; utiliza perfiles adaptativos 720p30 → 540p30 → 480p30 → 360p30 y reconexión acotada. El flujo usa USB + ADB reverse; el emparejamiento Wi-Fi aún no está implementado. La integración pasó CI, pero sigue pendiente la validación física de captura, sincronía, temperatura y estabilidad en el Motorola. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Flujo de producto objetivo
 
@@ -26,14 +26,16 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 6. El teléfono muestra el estado y la dirección RTSP de cada flujo. **Esta iteración todavía no reproduce esas señales en un lienzo multicapa ni las transmite como una escena final**: esa es la siguiente parte del motor Android. Detén las fuentes individualmente al terminar. Ctrl+C en Windows cierra el agente, MediaMTX y los túneles USB.
 
 
-## Editor de escena en Android (0.11.0-lab)
+## Emisión de escena laptop → celular (0.12.0-lab)
 
-1. Arranca el agente/MediaMTX desde Windows con \`windows/INICIAR-SERVIDOR-LOCAL.cmd\` y activa en **Fuentes de mi laptop** la ventana/juego y la webcam.
-2. Pulsa **Abrir escena**. El teléfono pide los streams RTSP individuales por USB y muestra como máximo dos capas de vídeo al mismo tiempo para limitar la carga de decodificación.
-3. La ventana/juego se coloca como fondo y la cámara como PiP. Arrastra cada capa para cambiar su posición; usa dos dedos para cambiar su tamaño; toca una capa para traerla al frente. La posición, tamaño y orden se guardan localmente en el teléfono.
-4. El panel inferior muestra micrófono y audio del sistema cuando están activos. En esta versión se detectan y publican por separado, pero todavía no se mezclan ni se envían a la salida final.
-5. La conexión de vista previa usa RTSP sobre TCP, apta para el túnel USB ADB. El estado de cada reproductor indica si Media3 recibió la señal o si falló la conexión.
-6. No inicies todavía un directo público esperando que el lienzo sea el programa RTMP: esta etapa es previsualización/composición local. La integración del compositor con el codificador final y el mezclador de audio es la siguiente fase.
+1. En Windows coloca FFmpeg, MediaMTX, ADB y el helper WASAPI en `windows/tools/` o en PATH. Ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. El agente queda limitado a loopback y crea el túnel USB; no abre puertos en el router.
+2. Conecta el Motorola por USB, activa Depuración USB y autoriza la laptop. En **Fuentes de mi laptop**, actualiza el catálogo y activa de forma independiente el juego/ventana, la webcam, el micrófono y el audio del sistema que vayas a usar.
+3. Abre **Abrir escena**. El lienzo toma hasta dos vídeos RTSP: normalmente juego/ventana como fondo y webcam como PiP. Arrastra las capas, pellizca para cambiar tamaño y toca una capa para traerla al frente. La disposición se guarda localmente.
+4. Cuando el micrófono y/o audio del sistema estén activos, aparecen sus controles de volumen independientes. El teléfono decodifica esas pistas a PCM estéreo de 48 kHz y las mezcla para la salida; si no activas una pista, la otra puede seguir funcionando.
+5. Escribe el servidor RTMP/RTMPS y la clave en campos separados y pulsa **Iniciar directo**. El celular compone las superficies de vídeo mediante OpenGL/RootEncoder y envía esa escena al destino. La clave no se guarda en preferencias ni en el estado de la vista; se limpia del campo al iniciar. La notificación persistente y el botón del editor permiten detener la emisión.
+6. Esta versión emite a **un destino RTMP por sesión**. El codificador prueba 720p30 y baja a 540p30, 480p30 o 360p30 si el dispositivo no prepara el perfil superior. Los errores transitorios de red tienen hasta cinco reintentos; errores de autenticación no se reintentan.
+7. Para una primera prueba usa un destino privado/no listado o el servidor MediaMTX local: servidor `rtmp://127.0.0.1:1935/live`, clave `test`. Verifica la recepción en VLC desde la laptop antes de probar una plataforma pública.
+8. Limitaciones actuales: máximo dos fuentes de vídeo, una sola salida, lienzo horizontal 16:9, sin Dual Canvas ni overlays avanzados. La vista previa del editor y el servicio de emisión pueden abrir decodificadores RTSP separados; el consumo real debe medirse y optimizarse en el Motorola. La captura de ventanas/juegos usa GDI como ruta provisional y puede no capturar juegos en pantalla completa exclusiva.
 
 ## Prueba de extremo a extremo por USB
 
@@ -57,7 +59,7 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 
 Prueba local sin publicar: conecta el teléfono por USB con depuración autorizada y ejecuta windows/INICIAR-SERVIDOR-LOCAL.cmd. Este arranca MediaMTX sin lanzar captura de escritorio y crea los túneles ADB necesarios. En el estudio Android usa servidor rtmp://127.0.0.1:1935/live y clave test. El flujo queda en el path live/test; puedes abrir rtsp://127.0.0.1:8554/live/test en VLC en la PC para comprobar la recepción. Ambos listeners de MediaMTX quedan enlazados solo a 127.0.0.1, no a la red local ni a Internet. Cierra la ventana del servidor con Ctrl+C para detenerlo y quitar los túneles.
 
-Este modo autónomo es una base secundaria, no el producto principal laptop → celular. La vista previa y composición multicapa de las fuentes de Windows, los controles independientes de volumen, la protección persistente de claves con Android Keystore, Dual Canvas y destinos simultáneos siguen pendientes.
+El modo autónomo desde cámara/pantalla del teléfono es secundario y opcional; el flujo principal ya es laptop → celular → RTMP. Siguen pendientes Dual Canvas, overlays y recorte avanzados, varios destinos simultáneos, emparejamiento Wi-Fi y protección de credenciales con Android Keystore.
 
 ## Diagnóstico
 
@@ -66,10 +68,10 @@ Comparar FPS del juego y CPU/GPU (incluye Video Encode) del Administrador de tar
 ## Arquitectura técnica en construcción
 
 - **Windows:** agente de captura separado de su interfaz, enumeración de ventanas, cámaras, micrófonos y WASAPI; captura individual con aceleración disponible. El laboratorio usa FFmpeg/MediaMTX provisionales; su conversión D3D11→CPU→QSV implica copias y todavía no cumple la meta de consumo mínimo.
-- **Android:** Kotlin, MediaCodec con superficies, EGL/OpenGL ES para composición, RootEncoder o cliente RTMP revisado. Media3 es receptor de diagnóstico, no el futuro motor de composición. Una escena maestra; más adelante, dos lienzos independientes con fuentes compartidas y encoder por perfil compatible.
+- **Android:** Kotlin, MediaCodec, EGL/OpenGL ES y RootEncoder. Media3 decodifica las fuentes RTSP de laptop y entrega sus superficies a filtros GL que componen la salida RTMP. Las pistas de audio laptop se decodifican a PCM estéreo 48 kHz y se mezclan con ganancias independientes. La salida actual es una escena horizontal 16:9 y un destino RTMP; Dual Canvas y fan-out a varios destinos son fases posteriores.
 - **Fuente de verdad:** Android guarda la escena y sus revisiones. Windows envía cambios de disponibilidad/captura por un canal autenticado separado del transporte A/V. Recursos locales importados se copian al teléfono. Si Windows se desconecta, conservar la escena y marcar sus fuentes sin señal; cerrar la interfaz no debe detener el capturador.
 - No abrir puertos del router ni requerir servidor de nube. No publicar sin confirmación. No eludir permisos de plataformas.
 
 ## Estado verificable
 
-La versión 0.8 superó :app:testDebugUnitTest, :app:assembleDebug con R8 y publicación del artefacto (Android lab APK, ejecución 50436997572, commit 5db3ca7). La validación Windows del mismo commit (Core Windows, ejecución 50436997622) validó sintaxis PowerShell y compiló el helper WASAPI x64. Esto no demuestra todavía funcionamiento físico en el Motorola ni captura estable en la laptop. Ver VALIDACION.md.
+La versión 0.12.0-lab superó :app:testDebugUnitTest, :app:assembleDebug con R8 y publicación del artefacto (Android lab APK, ejecución 50442262421, commit 3afae328). El ZIP del artefacto mide 3,443,023 bytes (SHA-256 af4b61a15e94901c6673fbbe1700e77359db5f7f620a2f56704a1bea4a59b357); el APK interno mide 3,745,456 bytes (SHA-256 82a8987761b9cb6e867edf1d960952edd693c56139159926031df7dc1c89093b). La compilación no demuestra todavía funcionamiento físico en el Motorola ni captura estable en la laptop. Ver VALIDACION.md.
