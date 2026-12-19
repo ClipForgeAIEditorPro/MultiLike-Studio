@@ -162,7 +162,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 applicationContext,
                 input.kind,
                 input.streamUrl,
-                audioSource?.mixer ?: throw IllegalStateException("Audio mixer is unavailable.")
+                audioSource ?: throw IllegalStateException("Audio mixer is unavailable.")
             ) { error ->
                 mainHandler.post {
                     publishStatus("Audio de laptop no disponible: " + error.take(90))
@@ -312,6 +312,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
 
     private fun stopScene() {
         stopPipelineOnly()
+        publishStatus("Emisión detenida")
         stopForegroundSession()
         stopSelf()
     }
@@ -323,6 +324,12 @@ class SceneBroadcastService : Service(), ConnectChecker {
     }
 
     private fun publishStatus(message: String) {
+        sendBroadcast(
+            Intent(ACTION_STATUS).apply {
+                setPackage(packageName)
+                putExtra(EXTRA_STATUS_MESSAGE, message)
+            }
+        )
         if (foreground) {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildNotification(message))
@@ -441,6 +448,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val ACTION_START = "com.streamstudio.lab.scene.START"
         const val ACTION_STOP = "com.streamstudio.lab.scene.STOP"
         const val ACTION_SET_VOLUME = "com.streamstudio.lab.scene.SET_VOLUME"
+        const val ACTION_STATUS = "com.streamstudio.lab.scene.STATUS"
+        const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
         const val EXTRA_SCENE_CONFIG = "scene.config.json"
         const val EXTRA_SOURCE_KIND = "scene.audio.kind"
