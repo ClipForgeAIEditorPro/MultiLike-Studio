@@ -98,8 +98,34 @@ $wgcArgs = @(New-MultiLikeWgcCaptureArguments @wgcParameters)
 if ($wgcArgs -notcontains 'rawvideo' -or $wgcArgs -notcontains 'bgra' -or
     $wgcArgs -notcontains '1920x1080' -or $wgcArgs -notcontains 'pipe:0' -or
     $wgcArgs -notcontains 'h264_qsv' -or $wgcArgs -notcontains '2500k' -or
-    $wgcArgs -notcontains 'pipe:1') {
-    throw 'WGC must send independent BGRA raw frames into the same Quick Sync/RTSP publisher pipeline.'
+    $wgcArgs -notcontains 'pipe:1' -or
+    $wgcArgs -notcontains 'scale=-2:720:flags=fast_bilinear,format=nv12') {
+    throw 'WGC compatible fallback must retain the existing BGRA-to-Quick-Sync publisher pipeline.'
+}
+
+$wgcQsvParameters = @{
+    Source = $window
+    RtspUrl = "rtsp://127.0.0.1:8554/$path"
+    InputWidth = 1920
+    InputHeight = 1080
+    Fps = 30
+    Height = 720
+    VideoBitrateKbps = 2500
+    UseQsvVpp = $true
+}
+$wgcQsvArgs = @(New-MultiLikeWgcCaptureArguments @wgcQsvParameters)
+if ($wgcQsvArgs -notcontains '-init_hw_device' -or
+    $wgcQsvArgs -notcontains 'qsv=hw' -or
+    $wgcQsvArgs -notcontains '-filter_hw_device' -or
+    $wgcQsvArgs -notcontains 'hw' -or
+    $wgcQsvArgs -notcontains 'vpp_qsv=w=-1:h=720:format=qsv' -or
+    $wgcQsvArgs -notcontains 'h264_qsv') {
+    throw 'The optional GPU processing path must use QSV VPP and retain QSV frames for H.264 encoding.'
+}
+
+$missingQsvProbe = Get-MultiLikeQsvVppStatus -FfmpegPath (Join-Path $env:TEMP 'multilike-no-such-ffmpeg.exe')
+if ($missingQsvProbe.available -or $missingQsvProbe.reason -ne 'ffmpeg_missing') {
+    throw 'A missing FFmpeg binary must disable optional QSV VPP without breaking the compatible fallback.'
 }
 $wgcNonWindowRejected = $false
 try {

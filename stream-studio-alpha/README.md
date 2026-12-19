@@ -30,7 +30,7 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 
 - El uso normal no cambia: ejecuta INICIAR-SERVIDOR-LOCAL.cmd y la captura de ventanas utiliza GDI.
 - Para probar WGC, haz doble clic en windows/PREPARAR-WGC.cmd. Buscará la última compilación aprobada y descargará/instalará el helper en windows/tools. Si GitHub no permite descargarlo automáticamente, abrirá la página del artefacto para que puedas bajar el ZIP y extraer el ejecutable en esa carpeta. Después ejecuta windows/INICIAR-SERVIDOR-LOCAL.cmd wgc.
-- WGC captura solo ventanas no minimizadas y es experimental. Cámara, micrófono y audio del sistema siguen utilizando sus capturadores independientes. Para volver al método anterior basta con ejecutar INICIAR-SERVIDOR-LOCAL.cmd gdi o sin argumento.
+- WGC captura solo ventanas no minimizadas y es experimental. Al iniciar WGC, Windows prueba si el escalado y el cambio de color pueden ejecutarse mediante Intel Quick Sync VPP; Android mostrará si la optimización de GPU está disponible o si se utiliza el modo compatible. Esta primera ruta no es zero-copy: todavía mueve fotogramas entre la GPU y la memoria del sistema. Cámara, micrófono y audio del sistema siguen utilizando sus capturadores independientes. Para volver al método anterior basta con ejecutar INICIAR-SERVIDOR-LOCAL.cmd gdi o sin argumento.
 - Android mostrará el método activo. Compara una misma ventana/juego en ambos modos: FPS del juego, uso de CPU/GPU (incluye Video Encode), FPS de captura, velocidad, temperatura y retraso. No asumas que WGC consume menos: la implementación actual copia cada imagen D3D11 a memoria CPU antes de Quick Sync y aún debe medirse en el equipo real.
 
 ## Emisión de escena laptop → celular (0.12.0-lab)
