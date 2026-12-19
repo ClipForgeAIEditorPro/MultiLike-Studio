@@ -55,6 +55,9 @@ if (-not $unsupportedMediaTypeRejected) {
 }
 
 $agentText = Get-Content (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') -Raw
+if ($agentText -notmatch 'startupDeadline' -or $agentText -notmatch 'frame=\[1-9\]' -or $agentText -notmatch 'Stop-SourceWorkerProcess -Process \$process') {
+    throw 'A source must produce its first media frames before the API reports it as active.'
+}
 if ($agentText -notmatch 'Resolve-MultiLikeSourceCaptureSettings\s+-Source\s+\$source\s+-CaptureProfile\s+\$CaptureProfile') {
     throw 'The local agent must use the tested source capture settings resolver.'
 }
