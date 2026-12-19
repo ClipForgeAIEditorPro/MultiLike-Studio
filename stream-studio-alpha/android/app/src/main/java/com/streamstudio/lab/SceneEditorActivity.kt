@@ -799,6 +799,7 @@ class SceneEditorActivity : Activity() {
             val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
             JSONObject()
                 .put("sourceId", layer.stream.sourceId)
+                .put("kind", layer.stream.kind)
                 .put("displayName", layer.stream.displayName)
                 .put("streamUrl", layer.stream.streamUrl)
                 .put("x", layout.x)
@@ -827,11 +828,40 @@ class SceneEditorActivity : Activity() {
         }
         val micVolume = prefs.getInt("volume_microphone", 100).coerceIn(0, 100) / 100f
         val systemVolume = prefs.getInt("volume_system_audio", 100).coerceIn(0, 100) / 100f
+        val activePresetId = prefs.getString(presetActiveIdKey, "").orEmpty()
+        val activePreset = readScenePresets()
+            ?.firstOrNull { it.id == activePresetId }
+        val livePresetLayers = layers.map { layer ->
+            ScenePresetLayer(
+                sourceId = layer.stream.sourceId,
+                kind = layer.stream.kind,
+                displayName = layer.stream.displayName,
+                layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            )
+        }
+        val sceneContext = ScenePreset(
+            id = activePreset?.id ?: "live-session",
+            name = activePreset?.name ?: "En vivo",
+            updatedAtEpochMillis = System.currentTimeMillis(),
+            layers = livePresetLayers,
+            microphoneVolumePercent = (micVolume * 100).toInt(),
+            systemAudioVolumePercent = (systemVolume * 100).toInt(),
+            canvasCompositions = activePreset?.canvasCompositions.orEmpty()
+        )
+        val completeCompositions = ScenePresetStore.completeCanvasCompositions(
+            sceneContext,
+            activePreset
+        )
+
         val config = JSONObject()
             .put("videos", org.json.JSONArray(videoInputs))
             .put("audios", org.json.JSONArray(audioInputs))
             .put("microphoneVolume", micVolume)
             .put("systemVolume", systemVolume)
+            .put(
+                "canvasCompositions",
+                ScenePresetStore.encodeCanvasCompositionsJson(completeCompositions.canvasCompositions)
+            )
 
         persistLayouts()
         val destinationsJson = if (destinationItems.length() > 1) destinationItems.toString() else ""
