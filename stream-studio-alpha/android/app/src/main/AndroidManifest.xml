@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -15,6 +16,10 @@
             android:name=".RtmpCameraStreamService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaProjection" />
+        <service
+            android:name=".SceneBroadcastService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <activity android:name=".SceneEditorActivity" android:exported="false" />
         <activity android:name=".PcSourcesActivity" android:exported="false" />
         <activity android:name=".RtmpStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
