@@ -73,7 +73,11 @@ internal object PcAgentClient {
                         exitCode = exitCode,
                         captureProfile = item.optString(
                             "captureProfile",
-                            if (item.optString("kind") == "video") PcCaptureProfile.DEFAULT_ID else "audio"
+                            if (item.optString("kind") == "window" || item.optString("kind") == "camera") {
+                                PcCaptureProfile.DEFAULT_ID
+                            } else {
+                                "audio"
+                            }
                         )
                     )
                 )

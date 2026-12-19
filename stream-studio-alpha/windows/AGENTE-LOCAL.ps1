@@ -121,14 +121,14 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
 
     if ([string]$source.mediaType -eq 'video') {
         try {
-            $profile = Resolve-MultiLikeCaptureProfile -Profile $CaptureProfile
+            $captureSettings = Resolve-MultiLikeCaptureProfile -Profile $CaptureProfile
         }
         catch {
             return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_capture_profile' } }
         }
     }
     else {
-        $profile = [pscustomobject]@{ id='audio'; fps=30; height=720; videoBitrateKbps=2500 }
+        $captureSettings = [pscustomobject]@{ id='audio'; fps=30; height=720; videoBitrateKbps=2500 }
     }
 
     $workerScript = Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1'
@@ -138,7 +138,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
     $stdout = Join-Path $logs ("source-" + $SourceId + ".out.log")
     $stderr = Join-Path $logs ("source-" + $SourceId + ".err.log")
     $quote = [char]34
-    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($profile.fps) -Height $($profile.height) -VideoBitrateKbps $($profile.videoBitrateKbps)"
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($captureSettings.fps) -Height $($captureSettings.height) -VideoBitrateKbps $($captureSettings.videoBitrateKbps)"
 
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -153,10 +153,10 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             SourceId = $SourceId
             Kind = [string]$source.kind
             DisplayName = [string]$source.displayName
-            CaptureProfile = [string]$profile.id
-            CaptureFps = [int]$profile.fps
-            CaptureHeight = [int]$profile.height
-            CaptureVideoBitrateKbps = [int]$profile.videoBitrateKbps
+            CaptureProfile = [string]$captureSettings.id
+            CaptureFps = [int]$captureSettings.fps
+            CaptureHeight = [int]$captureSettings.height
+            CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
             Process = $process
             StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
