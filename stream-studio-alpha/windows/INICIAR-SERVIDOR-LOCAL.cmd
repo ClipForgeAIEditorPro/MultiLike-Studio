@@ -11,6 +11,6 @@ exit /b 1
 
 :launch_server
 set "WINDOW_CAPTURE_BACKEND=wgc"
-if /I "%~1"=="wgc" set "WINDOW_CAPTURE_BACKEND=wgc"
+if /I "%~1"=="gdi" set "WINDOW_CAPTURE_BACKEND=gdi"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server-only.ps1" -WindowCaptureBackend "%WINDOW_CAPTURE_BACKEND%"
 pause
