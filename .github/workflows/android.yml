@@ -1,18 +1,18 @@
-name: Android lab APK
+name: Android unit tests
 on:
   workflow_dispatch:
   push:
     paths: ['stream-studio-alpha/android/**', '.github/workflows/android.yml']
 
 concurrency:
-  group: android-lab-${{ github.ref }}
+  group: android-tests-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  apk:
+  unit-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -41,38 +41,3 @@ jobs:
           done
           exit 1
         working-directory: stream-studio-alpha/android
-      - name: Build debug APK (retry Maven Central rate limits)
-        shell: bash
-        run: |
-          set +e
-          for attempt in 1 2 3; do
-            output="$RUNNER_TEMP/android-apk-build-$attempt.log"
-            gradle :app:assembleDebug --stacktrace 2>&1 | tee "$output"
-            status=${PIPESTATUS[0]}
-            if [ "$status" -eq 0 ]; then exit 0; fi
-            if [ "$attempt" -lt 3 ] && grep -Eqi '(HTTP 429|status code 429|Too Many Requests)' "$output"; then
-              echo "Maven Central rate limit detected; retrying in $((attempt * 15)) seconds."
-              sleep $((attempt * 15))
-            else
-              exit "$status"
-            fi
-          done
-          exit 1
-        working-directory: stream-studio-alpha/android
-      - uses: actions/upload-artifact@v4
-        with:
-          name: studio-lab-apk
-          path: stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - name: Publish public APK for Windows setup
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: studio-core-android-latest
-          target_commitish: ${{ github.sha }}
-          name: MultiLike Studio Android APK (studio/core-engine)
-          prerelease: true
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          files: |
-            stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk
-          token: ${{ secrets.GITHUB_TOKEN }}
