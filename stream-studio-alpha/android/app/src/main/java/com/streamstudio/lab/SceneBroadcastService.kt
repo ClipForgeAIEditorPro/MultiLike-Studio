@@ -441,6 +441,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     override fun onDestroy() {
         stopPipelineOnly()
         stopForegroundSession()
+        markInactive()
         super.onDestroy()
     }
 
@@ -455,6 +456,10 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_SOURCE_KIND = "scene.audio.kind"
         const val EXTRA_VOLUME = "scene.audio.volume"
 
+        private const val STATUS_PREFS = "scene-broadcast"
+        private const val STATUS_TEXT = "status"
+        private const val STATUS_ACTIVE = "active"
+        private const val STATUS_LIVE = "live"
         private const val CHANNEL_ID = "multilike_scene"
         private const val NOTIFICATION_ID = 7311
         private const val STOP_REQUEST_CODE = 7312
