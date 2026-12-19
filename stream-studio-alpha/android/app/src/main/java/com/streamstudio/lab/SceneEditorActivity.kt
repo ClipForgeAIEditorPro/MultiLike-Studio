@@ -1,7 +1,10 @@
 package com.streamstudio.lab
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Color
 import android.os.Bundle
 import android.view.Gravity
@@ -52,6 +55,31 @@ class SceneEditorActivity : Activity() {
     private lateinit var stopBroadcastButton: Button
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
+    private var statusReceiverRegistered = false
+    private val broadcastStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != SceneBroadcastService.ACTION_STATUS) return
+            val message = intent.getStringExtra(SceneBroadcastService.EXTRA_STATUS_MESSAGE) ?: return
+            status.text = message
+            when {
+                message.startsWith("EN DIRECTO") -> {
+                    broadcastActive = true
+                    startBroadcastButton.isEnabled = false
+                    stopBroadcastButton.isEnabled = true
+                    refreshButton.isEnabled = false
+                }
+                message.contains("detenida", ignoreCase = true) ||
+                    message.contains("no se pudo", ignoreCase = true) ||
+                    message.contains("rechazó", ignoreCase = true) ||
+                    message.contains("desconectado", ignoreCase = true) -> {
+                    broadcastActive = false
+                    startBroadcastButton.isEnabled = layers.isNotEmpty()
+                    stopBroadcastButton.isEnabled = false
+                    refreshButton.isEnabled = true
+                }
+            }
+        }
+    }
     private var loading = false
     private var unsupportedVideoCount = 0
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
@@ -136,6 +164,7 @@ class SceneEditorActivity : Activity() {
         ).apply { topMargin = dp(8) })
 
         keyInput = EditText(this).apply {
+            isSaveEnabled = false
             hint = "Clave de transmisión"
             textSize = 13f
             setSingleLine(true)
@@ -376,6 +405,7 @@ class SceneEditorActivity : Activity() {
             broadcastActive = true
             startBroadcastButton.isEnabled = false
             stopBroadcastButton.isEnabled = true
+            refreshButton.isEnabled = false
             status.text = "Preparando la emisión de la escena…"
         } catch (error: Exception) {
             keyInput.text?.clear()
@@ -388,9 +418,6 @@ class SceneEditorActivity : Activity() {
             action = SceneBroadcastService.ACTION_STOP
         }
         startService(intent)
-        broadcastActive = false
-        stopBroadcastButton.isEnabled = false
-        startBroadcastButton.isEnabled = layers.isNotEmpty()
         status.text = "Deteniendo emisión…"
     }
 
@@ -614,6 +641,26 @@ class SceneEditorActivity : Activity() {
         }
         layers.clear()
         canvas.removeAllViews()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(SceneBroadcastService.ACTION_STATUS)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(broadcastStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(broadcastStatusReceiver, filter)
+        }
+        statusReceiverRegistered = true
+    }
+
+    override fun onStop() {
+        if (statusReceiverRegistered) {
+            unregisterReceiver(broadcastStatusReceiver)
+            statusReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
