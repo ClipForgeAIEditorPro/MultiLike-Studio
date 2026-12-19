@@ -505,11 +505,13 @@ class SceneEditorActivity : Activity() {
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
                     val oldWidth = width
+                    val oldHeight = if (oldWidth >= 0.999f) 1f else oldWidth * 9f / 16f
                     width = (width * detector.scaleFactor).coerceIn(0.18f, 1f)
+                    val newHeight = if (width >= 0.999f) 1f else width * 9f / 16f
                     val centerX = x + oldWidth / 2f
-                    val centerY = y + oldWidth / 2f
-                    x = (centerX - width / 2f).coerceIn(0f, 1f - width)
-                    y = (centerY - width / 2f).coerceIn(0f, 1f - width)
+                    val centerY = y + oldHeight / 2f
+                    x = if (width >= 0.999f) 0f else (centerX - width / 2f).coerceIn(0f, 1f - width)
+                    y = if (width >= 0.999f) 0f else (centerY - newHeight / 2f).coerceIn(0f, 1f - newHeight)
                     updateLayer(layer, x, y, width)
                     return true
                 }
@@ -533,8 +535,9 @@ class SceneEditorActivity : Activity() {
                         val canvasHeight = canvas.height.toFloat().coerceAtLeast(1f)
                         val dx = (event.rawX - downX) / canvasWidth
                         val dy = (event.rawY - downY) / canvasHeight
-                        x = (originX + dx).coerceIn(0f, 1f - width)
-                        y = (originY + dy).coerceIn(0f, 1f - width)
+                        val height = if (width >= 0.999f) 1f else width * 9f / 16f
+                        x = if (width >= 0.999f) 0f else (originX + dx).coerceIn(0f, 1f - width)
+                        y = if (width >= 0.999f) 0f else (originY + dy).coerceIn(0f, 1f - height)
                         updateLayer(layer, x, y, width)
                     }
                     true
