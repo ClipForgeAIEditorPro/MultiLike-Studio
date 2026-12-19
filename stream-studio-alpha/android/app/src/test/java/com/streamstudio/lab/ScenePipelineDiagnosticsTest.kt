@@ -8,7 +8,13 @@ class ScenePipelineDiagnosticsTest {
     @Test
     fun distinguishesTargetFpsFromMeasuredPerformance() {
         val report = ScenePipelineDiagnosticsFormatter.format(
-            SceneDevicePerformanceSample(1_850L, false, 2),
+            SceneDevicePerformanceSample(
+                availableMemoryMb = 1_850L,
+                lowMemory = false,
+                thermalStatus = 2,
+                appPssMb = 420L,
+                appCpuPercent = 18.5
+            ),
             listOf(
                 SceneCanvasPerformanceSample(
                     label = "Vertical",
@@ -45,6 +51,8 @@ class ScenePipelineDiagnosticsTest {
         assertTrue(report.contains("primer frame 180ms"))
         assertTrue(report.contains("proc -3.5ms"))
         assertTrue(report.contains("térmica moderada"))
+        assertTrue(report.contains("RAM app PSS 420MB"))
+        assertTrue(report.contains("CPU app ~18.5%"))
     }
 
     @Test

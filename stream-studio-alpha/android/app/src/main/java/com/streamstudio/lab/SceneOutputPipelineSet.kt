@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.Process
+import android.os.Debug
 import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -117,6 +119,10 @@ internal class SceneOutputPipelineSet(
     }
 
     private val appContext = context.applicationContext
+    private val processCpuLock = Any()
+    private var previousProcessCpuMs: Long? = null
+    private var previousProcessElapsedMs: Long? = null
+
     private companion object {
         const val OUTPUT_FPS_STALE_AFTER_MS = 5_000L
     }
@@ -241,6 +247,24 @@ internal class SceneOutputPipelineSet(
         check(hasHealthyOutput) { "No output canvas could be started." }
     }
 
+    private fun sampleProcessCpuPercent(): Double? = synchronized(processCpuLock) {
+        val elapsedNow = SystemClock.elapsedRealtime()
+        val cpuNow = Process.getElapsedCpuTime()
+        val elapsedBefore = previousProcessElapsedMs
+        val cpuBefore = previousProcessCpuMs
+        previousProcessElapsedMs = elapsedNow
+        previousProcessCpuMs = cpuNow
+
+        if (elapsedBefore == null || cpuBefore == null) return@synchronized null
+        val elapsedDelta = elapsedNow - elapsedBefore
+        val cpuDelta = cpuNow - cpuBefore
+        if (elapsedDelta <= 0L || cpuDelta < 0L) return@synchronized null
+
+        val processorCount = java.lang.Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        (cpuDelta.toDouble() * 100.0 / (elapsedDelta.toDouble() * processorCount))
+            .coerceIn(0.0, 100.0)
+    }
+
     fun diagnosticsSnapshot(): String {
         val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo()
@@ -290,7 +314,9 @@ internal class SceneOutputPipelineSet(
             SceneDevicePerformanceSample(
                 availableMemoryMb = deviceMemory?.availMem?.div(1024L * 1024L),
                 lowMemory = deviceMemory?.lowMemory,
-                thermalStatus = thermalStatus
+                thermalStatus = thermalStatus,
+                appPssMb = runCatching { (Debug.getPss() / 1024L).coerceAtLeast(0L) }.getOrNull(),
+                appCpuPercent = sampleProcessCpuPercent()
             ),
             canvasSamples
         )

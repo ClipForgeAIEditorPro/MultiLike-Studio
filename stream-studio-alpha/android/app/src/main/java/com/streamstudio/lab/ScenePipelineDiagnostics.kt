@@ -30,7 +30,9 @@ internal data class SceneCanvasPerformanceSample(
 internal data class SceneDevicePerformanceSample(
     val availableMemoryMb: Long?,
     val lowMemory: Boolean?,
-    val thermalStatus: Int?
+    val thermalStatus: Int?,
+    val appPssMb: Long? = null,
+    val appCpuPercent: Double? = null
 )
 
 /**
@@ -43,9 +45,15 @@ internal object ScenePipelineDiagnosticsFormatter {
         device: SceneDevicePerformanceSample,
         canvases: List<SceneCanvasPerformanceSample>
     ): String {
-        val memory = device.availableMemoryMb?.let { "RAM libre " + it + "MB" } ?: "RAM N/D"
-        val lowMemory = if (device.lowMemory == true) " · memoria baja" else ""
-        val deviceLine = memory + " · térmica " + thermalLabel(device.thermalStatus) + lowMemory
+        val memoryParts = mutableListOf<String>()
+        device.appPssMb?.let { memoryParts += "RAM app PSS " + it + "MB" }
+        memoryParts += device.availableMemoryMb?.let { "RAM libre " + it + "MB" } ?: "RAM libre N/D"
+        device.appCpuPercent?.let {
+            memoryParts += "CPU app ~" + String.format(Locale.US, "%.1f", it) + "%"
+        }
+        memoryParts += "térmica " + thermalLabel(device.thermalStatus)
+        if (device.lowMemory == true) memoryParts += "memoria baja"
+        val deviceLine = memoryParts.joinToString(" · ")
 
         if (canvases.isEmpty()) return "Diagnóstico de emisión · " + deviceLine + "\nSin lienzos activos."
 

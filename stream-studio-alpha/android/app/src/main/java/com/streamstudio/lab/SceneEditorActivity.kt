@@ -276,7 +276,7 @@ class SceneEditorActivity : Activity() {
             Color.rgb(112, 196, 220)
         ).apply {
             setPadding(0, dp(4), 0, dp(8))
-            maxLines = 6
+            maxLines = 10
         }
         root.addView(pipelineHealth)
 
