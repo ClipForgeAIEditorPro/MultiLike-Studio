@@ -33,11 +33,11 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 - El editor de escena muestra hasta dos vídeos RTSP (juego/ventana de fondo y webcam PiP), permite arrastrar, cambiar tamaño con pellizco y ordenar capas, y conserva el layout en el teléfono. El servicio de emisión abre esos streams para el compositor GL y los conecta a RootEncoder mediante superficies `SurfaceFilterRender`; no captura la interfaz de control. Mientras está visible, muestra un resumen de FPS, velocidad y bitrate de las fuentes de vídeo de la laptop, sondeado cada dos segundos sin reconstruir los reproductores.
 - Tanto la previsualización como el servicio de emisión fuerzan RTP intercalado sobre TCP para las señales RTSP. Esto evita depender del reenvío UDP en el túnel ADB reverse USB; no reduce el número de decodificadores ni el bitrate de las fuentes.
 - Las pistas RTSP de micrófono y audio del sistema se decodifican con Media3 a PCM estéreo de 48 kHz y entran a `PcmMixAudioSource`, que mezcla con ganancias independientes. El editor expone controles separados por pista.
-- La escena compuesta se codifica y envía desde Android a **un destino RTMP/RTMPS por sesión**. El servicio conserva estado, permite detener desde la notificación y aplica reintentos de red acotados. Aún no hay fan-out a varios destinos ni Dual Canvas.
+- La escena compuesta se codifica una vez desde Android y, en la ruta de un destino, se publica mediante `RtmpStream`. La ruta opt-in de varios destinos usa `MultiStream` de RootEncoder 2.8.2 para distribuir el mismo programa codificado a entre dos y cuatro endpoints RTMP/RTMPS del mismo grupo de salida. Cada destino tiene estado y reintentos acotados independientes. Todos comparten resolución, FPS, bitrate y Canvas; esta integración ya está conectada al servicio y a la interfaz, pero sigue siendo experimental hasta completar pruebas físicas en el Motorola. Dual Canvas (16:9 + 9:16) todavía no está implementado.
 
 ## Estado del gestor de destinos
 
-Se añadió una primera capa independiente del encoder en Android (BroadcastDestination.kt): modelo de destino, estados normalizados, validación de RTMP/RTMPS, rechazo de IDs/endpoints duplicados y agrupación por salida compatible. El límite inicial es de cuatro destinos simultáneos para evitar aceptar configuraciones sin control. La emisión actual sigue usando un único destino y ya pasa por esta política de validación; todavía no existe fan-out ni conexiones independientes por plataforma. Hay pruebas unitarias para URLs, duplicados, límite de destinos, agrupación de salidas y elegibilidad de reintento. El siguiente paso es adaptar callbacks y sesiones por destino contra la API exacta de RootEncoder 2.8.2, manteniendo el encoder actual como ruta segura hasta que la integración pase CI.
+Se añadió una capa independiente del encoder en Android: modelo de destino, estados normalizados, validación RTMP/RTMPS, rechazo de IDs/endpoints duplicados y agrupación por salida compatible. El límite es de cuatro destinos por sesión. La ruta de un destino conserva `RtmpStream`; la ruta de dos a cuatro destinos del mismo grupo usa el adaptador aislado `RootEncoderMultiDestinationAdapter` sobre `MultiStream` 2.8.2. La interfaz acepta hasta tres destinos adicionales y oculta sus claves. Las pruebas unitarias y la compilación del APK pasan en CI para el commit `3f1ed9d`. La integración está conectada, pero no se considera validada para producción hasta probar conexiones, fallos/reintentos y parada independiente en un dispositivo físico.
 
 ## Evaluación de motores Android y decisión de arquitectura (diciembre de 2026)
 
@@ -57,8 +57,8 @@ El módulo Android del proyecto usa actualmente Android Gradle Plugin 8.7.3, Kot
 
 ### Ruta técnica aprobada
 
-1. Mantener RtmpStream como ruta de un destino hasta que las pruebas de dispositivo estén hechas.
-2. Completar el adaptador de MultiStream de RootEncoder 2.8.2 para varios destinos con la misma resolución, estado y reconexión independientes por destino.
+1. Mantener `RtmpStream` como ruta estable de un destino y `MultiStream` como ruta opt-in experimental de varios destinos con el mismo Canvas.
+2. Completar pruebas físicas del fan-out: dos destinos reales de prueba, fallo de una plataforma sin detener la otra, reintentos, parada/reinicio, sincronía de audio y estabilidad térmica en el Motorola Edge 50 Fusion.
 3. Añadir un prototipo StreamPack aislado, sin reemplazar la aplicación funcional, para medir una segunda composición 9:16 junto a la 16:9 y comparar CPU, memoria, número de instancias MediaCodec, FPS, latencia y temperatura.
 4. Elegir el motor del Dual Canvas solo con resultados de compilación y pruebas físicas. Si StreamPack no reduce errores/coste o no se integra limpiamente, conservar RootEncoder y separar dos pipelines GL/encoder bajo control propio.
 5. No actualizar AGP/Kotlin ni sustituir dependencias en bloque hasta que el prototipo demuestre beneficio y el CI Android esté preparado.
