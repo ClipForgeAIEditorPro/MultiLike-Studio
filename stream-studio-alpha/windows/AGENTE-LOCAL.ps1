@@ -119,16 +119,12 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
         return @{ Status = 404; Reason = 'Not Found'; Body = @{ ok = $false; error = 'source_not_found' } }
     }
 
-    if ([string]$source.mediaType -eq 'video') {
-        try {
-            $captureSettings = Resolve-MultiLikeCaptureProfile -Profile $CaptureProfile
-        }
-        catch {
-            return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_capture_profile' } }
-        }
+    try {
+        $captureSettings = Resolve-MultiLikeSourceCaptureSettings -Source $source -CaptureProfile $CaptureProfile
     }
-    else {
-        $captureSettings = [pscustomobject]@{ id='audio'; fps=30; height=720; videoBitrateKbps=2500 }
+    catch {
+        $errorCode = if ([string]$source.mediaType -eq 'video') { 'invalid_capture_profile' } else { 'unsupported_source_media_type' }
+        return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = $errorCode } }
     }
 
     $workerScript = Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1'

@@ -17,6 +17,39 @@ if ($balanced.height -ne 720 -or $balanced.fps -ne 30 -or $balanced.videoBitrate
 if ($quality.height -ne 1080 -or $quality.fps -ne 30 -or $quality.videoBitrateKbps -ne 4500) {
     throw 'Quality profile values changed unexpectedly.'
 }
+
+$windowSource = [pscustomobject]@{ kind='window'; mediaType='video' }
+$cameraSource = [pscustomobject]@{ kind='camera'; mediaType='video' }
+$videoSettings = Resolve-MultiLikeSourceCaptureSettings -Source $windowSource -CaptureProfile 'quality'
+if ($videoSettings.id -ne 'quality' -or $videoSettings.height -ne 1080 -or $videoSettings.videoBitrateKbps -ne 4500) {
+    throw 'The source resolver did not apply the selected video profile.'
+}
+$cameraSettings = Resolve-MultiLikeSourceCaptureSettings -Source $cameraSource -CaptureProfile 'performance'
+if ($cameraSettings.id -ne 'performance' -or $cameraSettings.height -ne 540) {
+    throw 'The source resolver did not apply the selected camera profile.'
+}
+$audioSource = [pscustomobject]@{ kind='microphone'; mediaType='audio' }
+$audioSettings = Resolve-MultiLikeSourceCaptureSettings -Source $audioSource -CaptureProfile 'ignored-for-audio'
+if ($audioSettings.id -ne 'audio') {
+    throw 'Audio sources must not inherit a video capture profile.'
+}
+
+$unsupportedMediaTypeRejected = $false
+try {
+    Resolve-MultiLikeSourceCaptureSettings -Source ([pscustomobject]@{ mediaType='unknown' }) | Out-Null
+}
+catch {
+    $unsupportedMediaTypeRejected = $true
+}
+if (-not $unsupportedMediaTypeRejected) {
+    throw 'Unknown media types must be rejected before starting a worker.'
+}
+
+$agentText = Get-Content (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') -Raw
+if ($agentText -notmatch 'Resolve-MultiLikeSourceCaptureSettings\s+-Source\s+\$source\s+-CaptureProfile\s+\$CaptureProfile') {
+    throw 'The local agent must use the tested source capture settings resolver.'
+}
+
 $invalidProfile = $false
 try { Resolve-MultiLikeCaptureProfile -CaptureProfile 'ultra' | Out-Null } catch { $invalidProfile = $true }
 if (-not $invalidProfile) { throw 'Unknown capture profiles must be rejected.' }

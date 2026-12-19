@@ -30,6 +30,26 @@ function Resolve-MultiLikeCaptureProfile {
     }
 }
 
+function Resolve-MultiLikeSourceCaptureSettings {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][object]$Source,
+        [string]$CaptureProfile = 'balanced'
+    )
+
+    switch ([string]$Source.mediaType) {
+        'video' {
+            return Resolve-MultiLikeCaptureProfile -CaptureProfile $CaptureProfile
+        }
+        'audio' {
+            return [pscustomobject]@{ id='audio'; fps=30; height=720; videoBitrateKbps=2500 }
+        }
+        default {
+            throw 'Unsupported source media type.'
+        }
+    }
+}
+
 function New-MultiLikeCaptureArguments {
     [CmdletBinding()]
     param(
@@ -89,4 +109,4 @@ function New-MultiLikeCaptureArguments {
     return $arguments.ToArray()
 }
 
-Export-ModuleMember -Function New-MultiLikeSourceStreamPath, Resolve-MultiLikeCaptureProfile, New-MultiLikeCaptureArguments
+Export-ModuleMember -Function New-MultiLikeSourceStreamPath, Resolve-MultiLikeCaptureProfile, Resolve-MultiLikeSourceCaptureSettings, New-MultiLikeCaptureArguments
