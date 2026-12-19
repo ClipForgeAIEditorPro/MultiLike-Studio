@@ -45,6 +45,41 @@ function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$La
     }
 }
 
+function Invoke-MultiLikeNativeProcess([string]$FilePath, [string]$Arguments) {
+    $startInfo = New-Object System.Diagnostics.ProcessStartInfo
+    $startInfo.FileName = $FilePath
+    $startInfo.Arguments = $Arguments
+    $startInfo.UseShellExecute = $false
+    $startInfo.CreateNoWindow = $true
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+
+    $process = New-Object System.Diagnostics.Process
+    $process.StartInfo = $startInfo
+    try {
+        if (-not $process.Start()) {
+            throw ("No se pudo iniciar el proceso: " + $FilePath)
+        }
+
+        # Read both redirected streams so native stderr notices (such as ADB's first-start
+        # daemon banner) cannot become PowerShell ErrorRecords under ErrorActionPreference=Stop.
+        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+        $stderrTask = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $stdout = $stdoutTask.Result
+        $stderr = $stderrTask.Result
+
+        return [pscustomobject]@{
+            ExitCode = $process.ExitCode
+            StandardOutput = $stdout
+            StandardError = $stderr
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
 try {
     # FFmpeg estable 9.1, descarga directa del publicador.
     $ffmpeg = Join-Path $toolsPath 'ffmpeg.exe'
@@ -125,40 +160,31 @@ try {
         $qsvOutput | Set-Content -LiteralPath (Join-Path $downloadsPath 'qsv-error.txt') -Encoding UTF8
     }
 
-    # ADB starts its local daemon on first use and writes that informational banner to stderr.
-    # Keep stdout/stderr separate so PowerShell does not mistake the banner for a terminating error.
-    $adbDevicesErrorPath = Join-Path $tempRoot 'adb-devices-stderr.txt'
-    $deviceOutput = @(& $adb devices 2> $adbDevicesErrorPath)
-    $adbDevicesExitCode = $LASTEXITCODE
-    if ($adbDevicesExitCode -ne 0) {
-        $adbDevicesError = ''
-        if (Test-Path -LiteralPath $adbDevicesErrorPath) {
-            $adbDevicesError = (Get-Content -LiteralPath $adbDevicesErrorPath -Raw -ErrorAction SilentlyContinue)
-        }
-        throw ("ADB no pudo consultar los dispositivos. " + $adbDevicesError)
+    # ADB can print a normal daemon-start banner to stderr on first use.
+    # Launch it through ProcessStartInfo so PowerShell 5.1 does not promote that banner to an error.
+    $adbDevicesResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments 'devices'
+    if ($adbDevicesResult.ExitCode -ne 0) {
+        throw ("ADB no pudo consultar los dispositivos. " + $adbDevicesResult.StandardError)
     }
 
+    $deviceOutput = @($adbDevicesResult.StandardOutput -split '[\r\n]+')
     # Only entries whose state is exactly "device" are authorized and ready.
     $deviceLines = @($deviceOutput | Where-Object { $_ -match '^\S+\s+device$' })
     if ($deviceLines.Count -eq 1) {
         Write-Host ''
         Write-Host 'Instalando MultiLike Studio en el teléfono conectado...'
-        $adbInstallErrorPath = Join-Path $tempRoot 'adb-install-stderr.txt'
-        & $adb install -r $apkPath 2> $adbInstallErrorPath
-        $adbInstallExitCode = $LASTEXITCODE
-        if ($adbInstallExitCode -ne 0) {
-            $adbInstallError = ''
-            if (Test-Path -LiteralPath $adbInstallErrorPath) {
-                $adbInstallError = (Get-Content -LiteralPath $adbInstallErrorPath -Raw -ErrorAction SilentlyContinue)
-            }
-            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallError + " Revisa la autorización USB y el espacio libre.")
+        $quotedApkPath = '"' + $apkPath.Replace('"','\"') + '"'
+        $adbInstallResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments ("install -r " + $quotedApkPath)
+        if ($adbInstallResult.ExitCode -ne 0) {
+            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallResult.StandardError + $adbInstallResult.StandardOutput)
         }
+        Write-Host $adbInstallResult.StandardOutput
         Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
     } elseif ($deviceLines.Count -gt 1) {
         Write-Warning 'Hay más de un teléfono autorizado. El APK quedó descargado; no se eligió ningún dispositivo.'
     } else {
         Write-Host 'No hay un teléfono Android autorizado por USB. El APK quedó en windows\downloads\MultiLike-Studio.apk.'
-        Write-Host 'Conecta el Motorola, autoriza la depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
+        Write-Host 'Conecta el Motorola, acepta la autorización de depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
     }
 
     Write-Host ''
@@ -166,7 +192,6 @@ try {
     Write-Host '1. Conecta el Motorola por USB y autoriza la depuración.'
     Write-Host '2. Ejecuta INICIAR-SERVIDOR-LOCAL.cmd y mantén esa ventana abierta.'
     Write-Host '3. En el teléfono abre MultiLike Studio > Fuentes de mi laptop > Actualizar fuentes y estados.'
-    Write-Host '4. Inicia la ventana del juego y, por separado, micrófono/cámara. Después abre la escena.'
     Write-Host 'El enlace PC-móvil es USB local. No se configura nube, hosting ni puertos del router.'
     Write-Host ("FFmpeg: " + $ffmpegVersion)
     Write-Host ("ADB: " + $adbVersion)
