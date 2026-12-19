@@ -22,8 +22,8 @@ class PcmMixAudioBusTest {
         val secondFrames = LinkedBlockingQueue<Frame>()
 
         try {
-            assertTrue(firstSource.create(48_000, true, false, false))
-            assertTrue(secondSource.create(48_000, true, false, false))
+            assertTrue(firstSource.validateOutputFormat(48_000, true))
+            assertTrue(secondSource.validateOutputFormat(48_000, true))
             bus.offerPcm("microphone", pcmValue(12_000))
             firstSource.start(collector(firstFrames))
             secondSource.start(collector(secondFrames))
@@ -52,8 +52,8 @@ class PcmMixAudioBusTest {
         val secondFrames = LinkedBlockingQueue<Frame>()
 
         try {
-            firstSource.create(48_000, true, false, false)
-            secondSource.create(48_000, true, false, false)
+            firstSource.validateOutputFormat(48_000, true)
+            secondSource.validateOutputFormat(48_000, true)
             firstSource.start(collector(firstFrames))
             secondSource.start(collector(secondFrames))
 

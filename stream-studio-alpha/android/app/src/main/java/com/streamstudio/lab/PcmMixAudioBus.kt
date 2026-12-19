@@ -146,17 +146,19 @@ internal class PcmFanOutAudioSource(
     @Volatile
     private var subscriberId: Long? = null
 
-    override fun create(
-        sampleRate: Int,
-        isStereo: Boolean,
-        echoCanceler: Boolean,
-        noiseSuppressor: Boolean
-    ): Boolean {
+    internal fun validateOutputFormat(sampleRate: Int, isStereo: Boolean): Boolean {
         require(sampleRate == 48_000 && isStereo) {
             "Shared laptop audio requires 48 kHz stereo PCM."
         }
         return true
     }
+
+    override fun create(
+        sampleRate: Int,
+        isStereo: Boolean,
+        echoCanceler: Boolean,
+        noiseSuppressor: Boolean
+    ): Boolean = validateOutputFormat(sampleRate, isStereo)
 
     override fun start(getMicrophoneData: GetMicrophoneData) {
         stop()
