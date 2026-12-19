@@ -176,6 +176,11 @@ try {
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/AGENTE-LOCAL.ps1" (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') 'Agente de captura local' 1024
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/INICIAR-SERVIDOR-LOCAL.cmd" (Join-Path $PSScriptRoot 'INICIAR-SERVIDOR-LOCAL.cmd') 'Iniciador del servidor local' 100
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CAPTURA-FUENTE.ps1" (Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1') 'Capturador de fuentes' 3000
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CaptureCommandBuilder.psm1" (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') 'Módulo CaptureCommandBuilder.psm1' 500
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CaptureProgress.psm1" (Join-Path $PSScriptRoot 'CaptureProgress.psm1') 'Módulo CaptureProgress.psm1' 500
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CaptureWgcPipeline.psm1" (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') 'Módulo CaptureWgcPipeline.psm1' 500
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/SourceCatalog.psm1" (Join-Path $PSScriptRoot 'SourceCatalog.psm1') 'Módulo SourceCatalog.psm1' 500
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/VideoEncoderCapability.psm1" (Join-Path $PSScriptRoot 'VideoEncoderCapability.psm1') 'Módulo VideoEncoderCapability.psm1' 500
     $wgcVersion = & $wgcHelper --version 2>&1 | Select-Object -First 1
     if ($LASTEXITCODE -ne 0) { throw 'El capturador WGC no superó la comprobación de ejecución.' }
 
