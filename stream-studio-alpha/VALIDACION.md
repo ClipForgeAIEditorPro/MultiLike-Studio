@@ -77,6 +77,7 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Añadido SceneEditorActivity con Media3 RTSP por TCP para hasta dos fuentes de vídeo activas desde laptop.
 - La ventana/juego se usa como fondo inicial y la webcam como PiP; capas arrastrables, cambio de tamaño con pellizco, toque para traer al frente y persistencia local de posición/tamaño/orden.
 - El audio activo (micrófono y sistema) se enumera aparte. No hay mezcla de estas pistas ni salida RTMP del lienzo en esta iteración.
-- SceneLayoutPolicy y tests cubren valores por defecto y límites del lienzo. El build Android 0.11 se encuentra pendiente de aprobación al último cambio.
+- SceneLayoutPolicy y tests cubren valores por defecto y límites del lienzo.
+- Android CI 50440008872, commit 011a0d0, pasó testDebugUnitTest, assembleDebug con R8 y publicación del artefacto studio-lab-apk (3,384,? bytes dentro del ZIP; APK verificado con SHA-256 eefab59b94cec2fe223f2fea7b8b54b3fde3ae023577c9b771f4b1f0cd5be93d). El ZIP del artefacto fue verificado con SHA-256 13d50ab5329db709e6ee82cc38ce5fd422a72b4cbab644a1a22f29b00a5c5616.
 - Dependencias Maven incluyen un espejo de Maven Central en Google Cloud Storage como origen adicional, con Maven Central oficial como fallback, para reducir fallos HTTP 429 observados en CI.
-- Pendiente: build Android 0.11, validar preview RTSP real por USB y medir decodificación/temperatura en Motorola. La compilación CI tampoco sustituye la prueba en hardware.
+- Pendiente: validar preview RTSP real por USB y medir decodificación/temperatura en Motorola. La compilación CI tampoco sustituye la prueba en hardware.
