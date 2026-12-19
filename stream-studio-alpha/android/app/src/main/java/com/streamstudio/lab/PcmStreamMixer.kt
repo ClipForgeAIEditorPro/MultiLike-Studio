@@ -72,6 +72,11 @@ internal class PcmStreamMixer(
         return output
     }
 
+    fun clear() {
+        microphone.clear()
+        systemAudio.clear()
+    }
+
     fun queuedBytes(sourceKind: String): Int = when (sourceKind) {
         "microphone" -> microphone.size()
         "system_audio" -> systemAudio.size()
@@ -129,6 +134,13 @@ internal class PcmStreamMixer(
             }
             queued -= count
             return count
+        }
+
+        @Synchronized
+        fun clear() {
+            readIndex = 0
+            writeIndex = 0
+            queued = 0
         }
 
         @Synchronized

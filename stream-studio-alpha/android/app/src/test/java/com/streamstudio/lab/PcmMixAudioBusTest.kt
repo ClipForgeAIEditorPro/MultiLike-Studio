@@ -15,7 +15,10 @@ import org.junit.Test
 class PcmMixAudioBusTest {
     @Test
     fun sendsIdenticalPcmAndTimestampToBothEncoderSinks() {
-        val bus = PcmMixAudioBus(initialDelayMs = 250)
+        val bus = PcmMixAudioBus(
+            initialDelayMs = 250,
+            timestampProvider = { 1_234_567L }
+        )
         val firstSource = PcmFanOutAudioSource(bus)
         val secondSource = PcmFanOutAudioSource(bus)
         val firstFrames = LinkedBlockingQueue<Frame>()
@@ -24,9 +27,9 @@ class PcmMixAudioBusTest {
         try {
             assertTrue(firstSource.validateOutputFormat(48_000, true))
             assertTrue(secondSource.validateOutputFormat(48_000, true))
-            bus.offerPcm("microphone", pcmValue(12_000))
             firstSource.start(collector(firstFrames))
             secondSource.start(collector(secondFrames))
+            bus.offerPcm("microphone", pcmValue(12_000))
 
             val first = firstFrames.poll(2, TimeUnit.SECONDS)
             val second = secondFrames.poll(2, TimeUnit.SECONDS)
@@ -45,7 +48,10 @@ class PcmMixAudioBusTest {
 
     @Test
     fun stoppingOneEncoderKeepsTheOtherAudioFeedRunning() {
-        val bus = PcmMixAudioBus(initialDelayMs = 50)
+        val bus = PcmMixAudioBus(
+            initialDelayMs = 50,
+            timestampProvider = { 1_234_567L }
+        )
         val firstSource = PcmFanOutAudioSource(bus)
         val secondSource = PcmFanOutAudioSource(bus)
         val firstFrames = LinkedBlockingQueue<Frame>()
@@ -83,16 +89,19 @@ class PcmMixAudioBusTest {
 
     @Test
     fun eachOutputReceivesAnIndependentPcmBufferCopy() {
-        val bus = PcmMixAudioBus(initialDelayMs = 200)
+        val bus = PcmMixAudioBus(
+            initialDelayMs = 200,
+            timestampProvider = { 1_234_567L }
+        )
         val firstSource = PcmFanOutAudioSource(bus)
         val secondSource = PcmFanOutAudioSource(bus)
         val firstFrames = LinkedBlockingQueue<Frame>()
         val secondFrames = LinkedBlockingQueue<Frame>()
 
         try {
-            bus.offerPcm("system_audio", pcmValue(7_000))
             firstSource.start(collector(firstFrames))
             secondSource.start(collector(secondFrames))
+            bus.offerPcm("system_audio", pcmValue(7_000))
 
             val first = firstFrames.poll(2, TimeUnit.SECONDS)!!
             val second = secondFrames.poll(2, TimeUnit.SECONDS)!!

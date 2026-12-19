@@ -21,7 +21,10 @@ import java.util.concurrent.atomic.AtomicLong
 internal class PcmMixAudioBus(
     private val mixer: PcmStreamMixer = PcmStreamMixer(),
     private val chunkDurationMs: Int = 10,
-    private val initialDelayMs: Long = PcmMixAudioSource.OUTPUT_LATENCY_MS.toLong()
+    private val initialDelayMs: Long = PcmMixAudioSource.OUTPUT_LATENCY_MS.toLong(),
+    private val timestampProvider: () -> Long = {
+        TimeUtils.getCurrentTimeMicro() - PcmMixAudioSource.OUTPUT_LATENCY_MICROS
+    }
 ) : LaptopAudioPcmInput, Closeable {
 
     private class Subscriber(val output: GetMicrophoneData) {
@@ -57,6 +60,7 @@ internal class PcmMixAudioBus(
     fun attach(output: GetMicrophoneData): Long {
         synchronized(lock) {
             check(!closed) { "PCM audio bus is closed." }
+            if (subscribers.isEmpty()) mixer.clear()
             val id = nextSubscriberId.getAndIncrement()
             subscribers[id] = Subscriber(output)
             if (task == null) {
@@ -76,7 +80,15 @@ internal class PcmMixAudioBus(
      * It also waits for an in-flight callback so no frames are delivered after this returns.
      */
     fun detach(subscriberId: Long) {
-        val removed = synchronized(lock) { subscribers.remove(subscriberId) } ?: return
+        val removed = synchronized(lock) {
+            val current = subscribers.remove(subscriberId) ?: return
+            if (subscribers.isEmpty()) {
+                task?.cancel(false)
+                task = null
+                mixer.clear()
+            }
+            current
+        }
         synchronized(removed.monitor) {
             removed.active = false
         }
@@ -94,8 +106,7 @@ internal class PcmMixAudioBus(
         if (snapshot.isEmpty()) return
 
         val mixedPcm = mixer.mixChunk(chunkDurationMs)
-        val timestampUs = TimeUtils.getCurrentTimeMicro() -
-            PcmMixAudioSource.OUTPUT_LATENCY_MICROS
+        val timestampUs = timestampProvider()
 
         snapshot.forEach { (id, subscriber) ->
             val failed = synchronized(subscriber.monitor) {
