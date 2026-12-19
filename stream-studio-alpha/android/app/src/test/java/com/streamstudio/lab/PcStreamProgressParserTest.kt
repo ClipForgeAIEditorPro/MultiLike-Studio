@@ -13,6 +13,8 @@ class PcStreamProgressParserTest {
             {
               "frame": 120,
               "fps": 29.97,
+              "captureFps": 27.5,
+              "captureFpsAgeSeconds": 3,
               "bitrateKbps": 2500.0,
               "speed": 0.98,
               "dropFrames": 2,
@@ -26,6 +28,8 @@ class PcStreamProgressParserTest {
 
         assertEquals(120L, progress?.frame)
         assertEquals(29.97, progress?.fps ?: 0.0, 0.001)
+        assertEquals(27.5, progress?.captureFps ?: 0.0, 0.001)
+        assertEquals(3, progress?.captureFpsAgeSeconds)
         assertEquals(2500.0, progress?.bitrateKbps ?: 0.0, 0.1)
         assertEquals(0.98, progress?.speed ?: 0.0, 0.001)
         assertEquals(2L, progress?.dropFrames)

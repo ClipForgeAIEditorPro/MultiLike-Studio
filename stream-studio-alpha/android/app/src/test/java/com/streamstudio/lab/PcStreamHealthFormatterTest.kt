@@ -41,6 +41,8 @@ class PcStreamHealthFormatterTest {
                     progress = PcStreamProgress(
                         frame = 120,
                         fps = 29.8,
+                        captureFps = 29.5,
+                        captureFpsAgeSeconds = 2,
                         bitrateKbps = 2480.0,
                         speed = 1.0,
                         dropFrames = 0,
@@ -51,7 +53,7 @@ class PcStreamHealthFormatterTest {
             )
         )
 
-        assertEquals("Captura laptop: Juego 29.8 FPS · 1.00x · 2480 kb/s", summary.text)
+        assertEquals("Captura laptop: Juego 29.8 FPS salida · ventana 29.5 FPS · 1.00x · 2480 kb/s", summary.text)
         assertFalse(summary.warning)
     }
 
@@ -70,6 +72,8 @@ class PcStreamHealthFormatterTest {
                     progress = PcStreamProgress(
                         frame = 40,
                         fps = 18.0,
+                        captureFps = 15.0,
+                        captureFpsAgeSeconds = 2,
                         bitrateKbps = 1200.0,
                         speed = 0.6,
                         dropFrames = 4,
@@ -82,7 +86,8 @@ class PcStreamHealthFormatterTest {
 
         assertTrue(summary.warning)
         assertTrue(summary.text.contains("0.60x"))
-        assertTrue(summary.text.contains("lento"))
+        assertTrue(summary.text.contains("ventana 15.0 FPS"))
+        assertTrue(summary.text.contains("captura de ventana lenta"))
     }
 
     @Test

@@ -5,6 +5,8 @@ import org.json.JSONObject
 internal data class PcStreamProgress(
     val frame: Long?,
     val fps: Double?,
+    val captureFps: Double? = null,
+    val captureFpsAgeSeconds: Int? = null,
     val bitrateKbps: Double?,
     val speed: Double?,
     val dropFrames: Long?,
@@ -29,6 +31,8 @@ internal object PcStreamProgressParser {
         val progress = PcStreamProgress(
             frame = nullableLong("frame"),
             fps = nullableDouble("fps"),
+            captureFps = nullableDouble("captureFps"),
+            captureFpsAgeSeconds = nullableLong("captureFpsAgeSeconds")?.toInt(),
             bitrateKbps = nullableDouble("bitrateKbps"),
             speed = nullableDouble("speed"),
             dropFrames = nullableLong("dropFrames"),
@@ -36,7 +40,8 @@ internal object PcStreamProgressParser {
             ageSeconds = nullableLong("ageSeconds")?.toInt()
         )
         return progress.takeIf {
-            it.frame != null || it.fps != null || it.bitrateKbps != null || it.speed != null
+            it.frame != null || it.fps != null || it.captureFps != null ||
+                it.bitrateKbps != null || it.speed != null
         }
     }
 }

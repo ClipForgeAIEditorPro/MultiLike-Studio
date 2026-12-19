@@ -304,19 +304,27 @@ class PcSourcesActivity : Activity() {
     private fun updateProgressLabel(view: TextView, stream: PcActiveStream) {
         val progress = stream.progress
         val stale = progress?.ageSeconds?.let { it > 8 } == true
+        val captureStale = progress?.captureFps != null &&
+            progress.captureFpsAgeSeconds?.let { it > 8 } == true
         val expectedFps = PcCaptureProfile.find(stream.captureProfile)?.fps ?: 30
         val belowFpsTarget = progress?.fps?.let { it < expectedFps * 0.9 } == true
+        val belowCaptureFpsTarget = progress?.captureFps?.let { it < expectedFps * 0.9 } == true
         val belowRealtime = progress?.speed?.let { it < 0.95 } == true
         val progressText = when {
             progress == null -> "Rendimiento: esperando métricas de FFmpeg"
-            stale -> "Métricas desactualizadas · última señal hace " +
+            stale -> "Métricas de salida desactualizadas · última señal hace " +
                 (progress.ageSeconds ?: 0) + " s"
             else -> buildString {
                 append("Medición de FFmpeg")
                 progress.fps?.let {
-                    append(" · ")
+                    append(" · salida ")
                     append(String.format(java.util.Locale.US, "%.1f FPS", it))
                 }
+                progress.captureFps?.let {
+                    append(" · ventana ")
+                    append(String.format(java.util.Locale.US, "%.1f FPS", it))
+                }
+                if (captureStale) append(" · FPS de ventana desactualizados")
                 progress.bitrateKbps?.let {
                     append(" · ")
                     append(String.format(java.util.Locale.US, "%.0f kb/s", it))
@@ -331,11 +339,13 @@ class PcSourcesActivity : Activity() {
                 }
                 when {
                     belowRealtime -> append(" · codificación por debajo del tiempo real")
-                    belowFpsTarget -> append(" · FPS inferiores al objetivo")
+                    belowCaptureFpsTarget -> append(" · ventana entregando menos FPS que el objetivo")
+                    belowFpsTarget -> append(" · FPS de salida inferiores al objetivo")
                 }
             }
         }
-        val warning = stale || belowFpsTarget || belowRealtime
+        val warning = stale || captureStale || belowFpsTarget ||
+            belowCaptureFpsTarget || belowRealtime
         view.text = progressText
         view.setTextColor(
             if (warning) Color.rgb(245, 186, 80) else Color.rgb(145, 154, 170)

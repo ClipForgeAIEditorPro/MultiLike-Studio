@@ -31,14 +31,22 @@ internal object PcStreamHealthFormatter {
                     val targetFps = PcCaptureProfile.find(stream.captureProfile)?.fps ?: 30
                     val slow = progress.speed?.let { it < 0.95 } == true
                     val lowFps = progress.fps?.let { it < targetFps * 0.9 } == true
-                    if (slow || lowFps) hasWarning = true
+                    val lowCaptureFps = progress.captureFps?.let { it < targetFps * 0.9 } == true
+                    val staleCapture = progress.captureFps != null &&
+                        progress.captureFpsAgeSeconds?.let { it > 8 } == true
+                    if (slow || lowFps || lowCaptureFps || staleCapture) hasWarning = true
 
                     buildString {
                         append(name)
                         progress.fps?.let {
                             append(" ")
+                            append(String.format(java.util.Locale.US, "%.1f FPS salida", it))
+                        }
+                        progress.captureFps?.let {
+                            append(" · ventana ")
                             append(String.format(java.util.Locale.US, "%.1f FPS", it))
                         }
+                        if (staleCapture) append(" · métrica de ventana desactualizada")
                         progress.speed?.let {
                             append(" · ")
                             append(String.format(java.util.Locale.US, "%.2fx", it))
@@ -52,8 +60,9 @@ internal object PcStreamHealthFormatter {
                             append(it)
                         }
                         when {
-                            slow -> append(" · lento")
-                            lowFps -> append(" · FPS bajos")
+                            slow -> append(" · lento (codificación)")
+                            lowCaptureFps -> append(" · captura de ventana lenta")
+                            lowFps -> append(" · FPS de salida bajos")
                         }
                     }
                 }
