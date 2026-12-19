@@ -1,12 +1,18 @@
 package com.streamstudio.lab
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -19,6 +25,9 @@ import com.pedro.library.base.StreamBase
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.library.util.streamclient.RtmpStreamClient
 import java.io.Closeable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class ScenePipelineVideoInput(
     val sourceId: String,
@@ -44,6 +53,41 @@ internal class SceneOutputPipelineSet(
     private val onStatus: (String) -> Unit
 ) : Closeable {
 
+    private class InputMetrics(val createdAtElapsedMs: Long) {
+        val droppedFrames = AtomicLong(0L)
+        val processingOffsetTotalUs = AtomicLong(0L)
+        val processingOffsetFrameCount = AtomicLong(0L)
+        val codecErrors = AtomicInteger(0)
+
+        @Volatile var decoderName: String? = null
+        @Volatile var decoderInitMs: Long? = null
+        @Volatile var firstFrameMs: Long? = null
+        @Volatile var width: Int = 0
+        @Volatile var height: Int = 0
+        @Volatile var lastPlayerError: String? = null
+
+        fun snapshot(displayName: String): SceneInputPerformanceSample {
+            val count = processingOffsetFrameCount.get()
+            val averageOffset = if (count > 0L) {
+                processingOffsetTotalUs.get().toDouble() / count.toDouble() / 1_000.0
+            } else {
+                null
+            }
+            return SceneInputPerformanceSample(
+                displayName = displayName,
+                decoderName = decoderName,
+                width = width,
+                height = height,
+                droppedFrames = droppedFrames.get(),
+                decoderInitMs = decoderInitMs,
+                firstFrameMs = firstFrameMs,
+                averageProcessingOffsetMs = averageOffset,
+                codecErrors = codecErrors.get(),
+                lastPlayerError = lastPlayerError
+            )
+        }
+    }
+
     private class Runtime(
         val group: SceneOutputGroup,
         val profile: RtmpVideoProfile,
@@ -57,6 +101,9 @@ internal class SceneOutputPipelineSet(
         val surfaceFiltersBySource = mutableMapOf<String, SceneSurfaceLayer>()
         val cropTransformationsBySource = mutableMapOf<String, SceneCanvasCropTransformation>()
         val layoutsBySource = mutableMapOf<String, SceneCanvasLayerLayout>()
+        val inputMetricsBySource = ConcurrentHashMap<String, InputMetrics>()
+        val outputBitratesByDestination = ConcurrentHashMap<String, Long>()
+        @Volatile var lastOutputBitrateKbps: Long? = null
         var streamClient: RtmpStreamClient? = null
         var retryAttempts = 0
         var isLive = false
@@ -188,6 +235,57 @@ internal class SceneOutputPipelineSet(
         check(hasHealthyOutput) { "No output canvas could be started." }
     }
 
+    fun diagnosticsSnapshot(): String {
+        val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memoryInfo = ActivityManager.MemoryInfo()
+        val deviceMemory = activityManager?.let {
+            runCatching {
+                it.getMemoryInfo(memoryInfo)
+                memoryInfo
+            }.getOrNull()
+        }
+        val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                appContext.getSystemService(PowerManager::class.java)?.currentThermalStatus
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val canvasSamples = runtimes.values.map { runtime ->
+            val bitrateSamples = runtime.outputBitratesByDestination.values.toList()
+            val currentBitrate = if (runtime.multiDestinationAdapter != null) {
+                bitrateSamples.takeIf { it.isNotEmpty() }?.average()?.toLong()
+            } else {
+                runtime.lastOutputBitrateKbps
+            }
+            val inputs = videosByProfile[runtime.group.profile].orEmpty().map { input ->
+                runtime.inputMetricsBySource[input.sourceId]?.snapshot(input.displayName)
+                    ?: SceneInputPerformanceSample(
+                        input.displayName, null, 0, 0, 0L, null, null, null, 0, null
+                    )
+            }
+            SceneCanvasPerformanceSample(
+                label = runtime.group.profile.label,
+                width = runtime.profile.width,
+                height = runtime.profile.height,
+                targetFps = runtime.profile.fps,
+                targetBitrateKbps = runtime.profile.videoBitrate / 1_000,
+                currentOutputBitrateKbps = currentBitrate,
+                rtspPlayerCount = runtime.videoPlayers.size,
+                inputs = inputs
+            )
+        }
+        return ScenePipelineDiagnosticsFormatter.format(
+            SceneDevicePerformanceSample(
+                availableMemoryMb = deviceMemory?.availMem?.div(1024L * 1024L),
+                lowMemory = deviceMemory?.lowMemory,
+                thermalStatus = thermalStatus
+            ),
+            canvasSamples
+        )
+    }
+
     fun updateLayer(
         sourceId: String,
         layout: SceneLayerLayout,
@@ -276,7 +374,10 @@ internal class SceneOutputPipelineSet(
                     }
 
                     override fun onDestinationBitrate(destinationId: String, bitrateKbps: Long) {
-                        // Bitrate is tracked by the adapter; the public status stays aggregated.
+                        runtimes[group.profile]?.outputBitratesByDestination?.set(
+                            destinationId,
+                            bitrateKbps.coerceAtLeast(0L)
+                        )
                     }
                 }
             )
@@ -328,6 +429,8 @@ internal class SceneOutputPipelineSet(
             .sortedBy { it.layout.z }
 
         inputs.forEach { input ->
+            val inputMetrics = InputMetrics(SystemClock.elapsedRealtime())
+            runtime.inputMetricsBySource[input.sourceId] = inputMetrics
             val transformation = SceneCanvasCropTransformation(runtime.group.profile, input.layout)
             runtime.cropTransformationsBySource[input.sourceId] = transformation
             runtime.layoutsBySource[input.sourceId] = input.layout
@@ -349,6 +452,57 @@ internal class SceneOutputPipelineSet(
                         // Register ownership before touching the player; setup can fail at any step.
                         runtime.videoPlayers += player
                         player.volume = 0f
+                        player.addAnalyticsListener(object : AnalyticsListener {
+                            override fun onVideoDecoderInitialized(
+                                eventTime: AnalyticsListener.EventTime,
+                                decoderName: String,
+                                initializedTimestampMs: Long,
+                                initializationDurationMs: Long
+                            ) {
+                                inputMetrics.decoderName = decoderName
+                                inputMetrics.decoderInitMs = initializationDurationMs.coerceAtLeast(0L)
+                            }
+
+                            override fun onDroppedVideoFrames(
+                                eventTime: AnalyticsListener.EventTime,
+                                droppedFrames: Int,
+                                elapsedMs: Long
+                            ) {
+                                if (droppedFrames > 0) {
+                                    inputMetrics.droppedFrames.addAndGet(droppedFrames.toLong())
+                                }
+                            }
+
+                            override fun onRenderedFirstFrame(
+                                eventTime: AnalyticsListener.EventTime,
+                                output: Any,
+                                renderTimeMs: Long
+                            ) {
+                                if (inputMetrics.firstFrameMs == null) {
+                                    inputMetrics.firstFrameMs =
+                                        (renderTimeMs - inputMetrics.createdAtElapsedMs).coerceAtLeast(0L)
+                                }
+                            }
+
+                            override fun onVideoFrameProcessingOffset(
+                                eventTime: AnalyticsListener.EventTime,
+                                totalProcessingOffsetUs: Long,
+                                frameCount: Int
+                            ) {
+                                if (frameCount > 0) {
+                                    inputMetrics.processingOffsetTotalUs.addAndGet(totalProcessingOffsetUs)
+                                    inputMetrics.processingOffsetFrameCount.addAndGet(frameCount.toLong())
+                                }
+                            }
+
+                            override fun onVideoCodecError(
+                                eventTime: AnalyticsListener.EventTime,
+                                videoCodecError: Exception
+                            ) {
+                                inputMetrics.codecErrors.incrementAndGet()
+                                inputMetrics.lastPlayerError = videoCodecError.javaClass.simpleName.take(40)
+                            }
+                        })
                         player.trackSelectionParameters = player.trackSelectionParameters
                             .buildUpon()
                             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
@@ -361,7 +515,13 @@ internal class SceneOutputPipelineSet(
                             .createMediaSource(MediaItem.fromUri(input.streamUrl))
                         player.setMediaSource(rtspSource)
                         player.addListener(object : Player.Listener {
+                            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                                inputMetrics.width = videoSize.width.coerceAtLeast(0)
+                                inputMetrics.height = videoSize.height.coerceAtLeast(0)
+                            }
+
                             override fun onPlayerError(error: PlaybackException) {
+                                inputMetrics.lastPlayerError = error.errorCodeName.take(40)
                                 onStatus("Se perdió la señal de ${input.displayName.take(48)} en ${runtime.group.profile.label}.")
                             }
                         })
@@ -476,7 +636,9 @@ internal class SceneOutputPipelineSet(
         override fun onNewBitrate(bitrate: Long) {
             mainHandler.post {
                 val runtime = runtimes[profile] ?: return@post
-                if (runtime.isLive && !runtime.isClosing) publishAggregateStatus()
+                if (runtime.isClosing) return@post
+                runtime.lastOutputBitrateKbps = (bitrate / 1_000L).coerceAtLeast(0L)
+                if (runtime.isLive) publishAggregateStatus()
             }
         }
     }
@@ -543,6 +705,9 @@ internal class SceneOutputPipelineSet(
         runtime.surfaceFiltersBySource.clear()
         runtime.cropTransformationsBySource.clear()
         runtime.layoutsBySource.clear()
+        runtime.inputMetricsBySource.clear()
+        runtime.outputBitratesByDestination.clear()
+        runtime.lastOutputBitrateKbps = null
 
         val adapter = runtime.multiDestinationAdapter
         if (adapter != null) {
