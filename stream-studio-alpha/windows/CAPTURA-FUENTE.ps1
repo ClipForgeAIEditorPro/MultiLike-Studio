@@ -8,8 +8,14 @@ param(
     [switch]$UseQsvVpp
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
+
+# Call through the module namespace so the capture function is resolved from the
+# exact module loaded beside this script, not from an unrelated/global scope.
+if (-not (Get-Command -Name 'CaptureCommandBuilder\New-MultiLikeCaptureArguments' -ErrorAction SilentlyContinue)) {
+    throw ("No se pudo cargar la función New-MultiLikeCaptureArguments desde: " + (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'))
+}
 
 function Find-LocalTool([string]$Name) {
     $local = Join-Path $PSScriptRoot "tools\$Name.exe"
@@ -33,7 +39,7 @@ if (-not $source) { throw 'The source is no longer available. Refresh the catalo
 
  # SourceId is already validated by the mandatory parameter pattern above.
 $rtspUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
-$ffmpegArguments = @(New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
+$ffmpegArguments = @(CaptureCommandBuilder\New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
 
 if ($source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') {
     $wgcHelper = Find-LocalTool 'multilike-capture-wgc'
