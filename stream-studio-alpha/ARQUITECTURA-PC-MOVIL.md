@@ -80,3 +80,24 @@ Pendiente: validar físicamente en el Motorola el descubrimiento por USB, stream
 8. Añadir pairing Wi-Fi autenticado y proteger credenciales con Android Keystore antes de habilitar redes locales abiertas.
 
 No declarar un bloque terminado solo porque compile: cada bloque requiere pruebas de integración y medición en hardware real.
+
+
+## Decisión técnica: multistream y Dual Canvas
+
+La dependencia actual es RootEncoder 2.8.2. Su clase `com.pedro.library.multiple.MultiStream` permite conectar varios clientes RTMP/RTSP/SRT/UDP a una misma instancia de `StreamBase`. El código inicia el encoder compartido una vez y cada cliente RTMP recibe la resolución y FPS de ese encoder. Por tanto:
+
+- **Multistream de un mismo Canvas:** reutilizar una única composición GL y una única codificación H.264/AAC para enviar el mismo programa a varios destinos compatibles. Cada destino conserva su propia conexión, autenticación, reconexión y estado. Esta es la ruta preferida para varios destinos horizontales con el mismo formato.
+- **No confundir multistream con Dual Canvas:** `MultiStream` no produce una composición 16:9 y otra 9:16 independiente; sus clientes comparten el mismo encoder y la misma resolución. No se debe prometer que una salida vertical y otra horizontal tendrán encuadres diferentes usando solamente varios clientes RTMP.
+- **Dual Canvas real:** requiere dos composiciones lógicas independientes (layout, recorte, posición, overlays y resolución por salida). La implementación debe compartir las fuentes RTSP decodificadas cuando sea técnicamente seguro, pero separar el render final y los encoders por formato. Debe medirse la carga térmica y de MediaCodec del Motorola antes de habilitar ambas salidas simultáneamente.
+- **No duplicar por plataforma sin necesidad:** destinos con el mismo formato deben agruparse en una salida codificada compartida; solo los formatos/encuadres incompatibles justifican una segunda salida codificada.
+- **Límite de seguridad:** no reemplazar `RtmpStream` por `MultiStream` a ciegas. Primero crear una capa de gestión de destinos, adaptar los callbacks por destino, probar inicio/parada/reintento aislado y confirmar que una falla de un destino no detiene los demás.
+
+Referencia técnica consultada: RootEncoder `MultiStream.kt` (clase experimental, Apache-2.0), que documenta múltiples clientes y muestra que la resolución/FPS se heredan del encoder común: https://github.com/pedroSG94/RootEncoder/blob/master/library/src/main/java/com/pedro/library/multiple/MultiStream.kt . El mantenedor también recomienda esta clase para emitir simultáneamente a varios destinos: https://github.com/pedroSG94/RootEncoder/issues/1853 .
+
+### Orden actualizado de implementación de salidas
+
+1. Mantener estable el destino RTMP único actual y validar físicamente una sesión completa en el Motorola.
+2. Introducir un gestor de destinos independiente del compositor, con estados por destino y pruebas unitarias.
+3. Añadir multistream para destinos que compartan la misma composición/resolución, sin multiplicar el encoder.
+4. Añadir Dual Canvas como dos programas de salida independientes, reutilizando decodificadores cuando sea seguro y usando encoders separados por formato.
+5. Incorporar límites adaptativos de FPS/bitrate y protección térmica; si el teléfono no sostiene ambas salidas, informar y ofrecer degradación controlada en lugar de congelar el directo.
