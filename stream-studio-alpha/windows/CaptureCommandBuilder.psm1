@@ -134,7 +134,7 @@ function New-MultiLikeWgcCaptureArguments {
     if (-not [long]::TryParse([string]$Source.windowHandle, [ref]$windowHandle) -or $windowHandle -le 0) {
         throw 'The window source has no valid window handle.'
     }
-    if ($RtspUrl -notmatch '^rtsp://127\.0\.0\.1:8554/src-[0-9a-f]{20}) {
+    if ($RtspUrl -notmatch '^rtsp://127\.0\.0\.1:8554/src-[0-9a-f]{20}$') {
         throw 'The capture output must use the local RTSP source path.'
     }
 
