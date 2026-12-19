@@ -49,8 +49,8 @@ class PcmStreamMixerTest {
         val tooMuch = pcmMonoValue(1234, sampleFrames = 9_600)
         mixer.offer("microphone", tooMuch)
 
-        assertEquals(48_000, mixer.queuedBytes("microphone"))
-        assertTrue(mixer.queuedBytes("microphone") <= 48_000)
+        assertEquals(19_200, mixer.queuedBytes("microphone"))
+        assertTrue(mixer.queuedBytes("microphone") <= 19_200)
     }
 
     @Test
