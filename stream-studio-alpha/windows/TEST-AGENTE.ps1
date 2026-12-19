@@ -1,4 +1,4 @@
-# PowerShell 5.1. Integration smoke test for the loopback control API.
+# PowerShell 5.1. Integration smoke tests for the loopback source-control API.
 $ErrorActionPreference = 'Stop'
 $port = Get-Random -Minimum 18000 -Maximum 19000
 $agentScript = Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1'
@@ -25,7 +25,7 @@ try {
             Start-Sleep -Milliseconds 200
         }
     }
-    if (-not $health -or -not $health.ok -or $health.apiVersion -ne 1) {
+    if (-not $health -or -not $health.ok -or $health.apiVersion -ne 2) {
         throw 'The local agent health endpoint returned an invalid response.'
     }
 
@@ -34,7 +34,22 @@ try {
         throw 'The local agent did not return a valid source catalog.'
     }
 
-    Write-Host 'Local agent HTTP integration test passed.'
+    $streams = Invoke-RestMethod -Uri "http://127.0.0.1:$port/v1/streams" -TimeoutSec 3
+    if ($streams.schemaVersion -ne 1 -or $streams.streams.Count -ne 0) {
+        throw 'The active stream status endpoint returned an invalid initial state.'
+    }
+
+    $badRequestObserved = $false
+    try {
+        Invoke-RestMethod -Uri "http://127.0.0.1:$port/v1/source/start" -Method Post -ContentType 'application/json' -Body '{"sourceId":"../invalid"}' -TimeoutSec 3 | Out-Null
+    }
+    catch [System.Net.WebException] {
+        $statusCode = [int]$_.Exception.Response.StatusCode
+        $badRequestObserved = ($statusCode -eq 400)
+    }
+    if (-not $badRequestObserved) { throw 'The source start endpoint must reject unsafe IDs with HTTP 400.' }
+
+    Write-Host 'Local agent API integration tests passed.'
 }
 finally {
     if ($agentProcess -and -not $agentProcess.HasExited) {
