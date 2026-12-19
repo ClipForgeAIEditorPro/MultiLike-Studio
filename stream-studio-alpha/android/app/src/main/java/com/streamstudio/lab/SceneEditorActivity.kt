@@ -69,6 +69,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var canvasTitle: TextView
     private lateinit var status: TextView
     private lateinit var captureHealth: TextView
+    private lateinit var pipelineHealth: TextView
     private lateinit var audioList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var serverInput: EditText
@@ -159,6 +160,11 @@ class SceneEditorActivity : Activity() {
     private val broadcastStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
+                SceneBroadcastService.ACTION_DIAGNOSTICS -> {
+                    pipelineHealth.text = intent.getStringExtra(SceneBroadcastService.EXTRA_DIAGNOSTICS)
+                        ?: "Diagnóstico de emisión no disponible."
+                    return
+                }
                 SceneBroadcastService.ACTION_PREVIEW_READY -> {
                     showComposedOutputPreview(
                         intent.getStringExtra(SceneBroadcastService.EXTRA_PREVIEW_PROFILE)
@@ -190,6 +196,7 @@ class SceneEditorActivity : Activity() {
                     message.contains("rechazó", ignoreCase = true) ||
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
+                    pipelineHealth.text = "Diagnóstico de emisión · detenido."
                     livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
                     updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
                     layers.forEach { it.frame.visibility = View.VISIBLE }
@@ -262,6 +269,16 @@ class SceneEditorActivity : Activity() {
             maxLines = 2
         }
         root.addView(captureHealth)
+
+        pipelineHealth = label(
+            "Diagnóstico de emisión: esperando una salida activa…",
+            10f,
+            Color.rgb(112, 196, 220)
+        ).apply {
+            setPadding(0, dp(4), 0, dp(8))
+            maxLines = 6
+        }
+        root.addView(pipelineHealth)
 
         val scenePresetBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2442,6 +2459,7 @@ class SceneEditorActivity : Activity() {
         activityStarted = true
         val filter = IntentFilter().apply {
             addAction(SceneBroadcastService.ACTION_STATUS)
+            addAction(SceneBroadcastService.ACTION_DIAGNOSTICS)
             addAction(SceneBroadcastService.ACTION_PREVIEW_READY)
             addAction(SceneBroadcastService.ACTION_PREVIEW_FAILED)
         }

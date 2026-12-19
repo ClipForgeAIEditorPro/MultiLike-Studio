@@ -1,0 +1,99 @@
+package com.streamstudio.lab
+
+import java.util.Locale
+
+internal data class SceneInputPerformanceSample(
+    val displayName: String,
+    val decoderName: String?,
+    val width: Int,
+    val height: Int,
+    val droppedFrames: Long,
+    val decoderInitMs: Long?,
+    val firstFrameMs: Long?,
+    val averageProcessingOffsetMs: Double?,
+    val codecErrors: Int,
+    val lastPlayerError: String?
+)
+
+internal data class SceneCanvasPerformanceSample(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val targetFps: Int,
+    val targetBitrateKbps: Int,
+    val currentOutputBitrateKbps: Long?,
+    val rtspPlayerCount: Int,
+    val inputs: List<SceneInputPerformanceSample>
+)
+
+internal data class SceneDevicePerformanceSample(
+    val availableMemoryMb: Long?,
+    val lowMemory: Boolean?,
+    val thermalStatus: Int?
+)
+
+/**
+ * Formats diagnostics without presenting encoder targets as measured FPS.
+ * Source URLs, RTMP endpoints and stream keys are intentionally not accepted
+ * by this formatter, so they cannot leak into UI status text.
+ */
+internal object ScenePipelineDiagnosticsFormatter {
+    fun format(
+        device: SceneDevicePerformanceSample,
+        canvases: List<SceneCanvasPerformanceSample>
+    ): String {
+        val memory = device.availableMemoryMb?.let { "RAM libre " + it + "MB" } ?: "RAM N/D"
+        val lowMemory = if (device.lowMemory == true) " · memoria baja" else ""
+        val deviceLine = memory + " · térmica " + thermalLabel(device.thermalStatus) + lowMemory
+
+        if (canvases.isEmpty()) return "Diagnóstico de emisión · " + deviceLine + "\nSin lienzos activos."
+
+        val canvasLines = canvases.map { canvas ->
+            val currentBitrate = canvas.currentOutputBitrateKbps
+                ?.let { " · salida " + it + "kb/s" }
+                ?: ""
+            val header = canvas.label + " " + canvas.width + "x" + canvas.height +
+                " · " + canvas.targetFps + "fps objetivo · " +
+                canvas.targetBitrateKbps + "kb/s objetivo" + currentBitrate +
+                " · " + canvas.rtspPlayerCount + " decodificadores RTSP"
+
+            val inputLines = canvas.inputs.map { input ->
+                val name = safeLabel(input.displayName)
+                val decoder = input.decoderName?.let { safeLabel(it) } ?: "decodificador pendiente"
+                val size = if (input.width > 0 && input.height > 0) {
+                    input.width.toString() + "x" + input.height
+                } else {
+                    "tamaño N/D"
+                }
+                val startup = input.firstFrameMs?.let { " · primer frame " + it + "ms" } ?: ""
+                val init = input.decoderInitMs?.let { " · init " + it + "ms" } ?: ""
+                val offset = input.averageProcessingOffsetMs?.let {
+                    " · proc " + String.format(Locale.US, "%+.1f", it) + "ms"
+                } ?: ""
+                val error = input.lastPlayerError?.let { " · error " + safeLabel(it) } ?: ""
+                "  " + name + ": " + decoder + " · " + size +
+                    " · drops " + input.droppedFrames + startup + init + offset + error +
+                    if (input.codecErrors > 0) " · codec errors " + input.codecErrors else ""
+            }
+            (listOf(header) + inputLines).joinToString("\n")
+        }
+
+        return (listOf("DIAGNÓSTICO DE EMISIÓN · " + deviceLine) + canvasLines)
+            .joinToString("\n")
+    }
+
+    fun thermalLabel(status: Int?): String = when (status) {
+        null -> "N/D"
+        0 -> "normal"
+        1 -> "ligera"
+        2 -> "moderada"
+        3 -> "severa"
+        4 -> "crítica"
+        5 -> "emergencia"
+        6 -> "apagado"
+        else -> "desconocida"
+    }
+
+    private fun safeLabel(value: String): String =
+        value.replace(Regex("[^\\p{L}\\p{N} _.-]"), "").trim().take(20).ifBlank { "fuente" }
+}

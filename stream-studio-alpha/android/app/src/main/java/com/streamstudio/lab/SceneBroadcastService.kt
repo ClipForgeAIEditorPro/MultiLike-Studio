@@ -49,6 +49,23 @@ class SceneBroadcastService : Service() {
     private var audioBus: PcmMixAudioBus? = null
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
     private var outputPreviewSurface: Surface? = null
+
+    private val diagnosticsPoll = object : Runnable {
+        override fun run() {
+            val current = pipelineSet ?: return
+            val snapshot = runCatching { current.diagnosticsSnapshot() }
+                .getOrElse { "Diagnóstico de emisión no disponible temporalmente." }
+            sendBroadcast(
+                Intent(ACTION_DIAGNOSTICS).apply {
+                    setPackage(packageName)
+                    putExtra(EXTRA_DIAGNOSTICS, snapshot)
+                }
+            )
+            if (pipelineSet === current) {
+                mainHandler.postDelayed(this, DIAGNOSTICS_INTERVAL_MS)
+            }
+        }
+    }
     private var outputPreviewAttached = false
     private var previewAttachGeneration = 0
     private var previewAttachRunnable: Runnable? = null
@@ -196,6 +213,8 @@ class SceneBroadcastService : Service() {
         }
 
         coordinator.start()
+        mainHandler.removeCallbacks(diagnosticsPoll)
+        mainHandler.post(diagnosticsPoll)
         if (previewSurface != null) attachOutputPreview(previewSurface, previewWidth, previewHeight)
     }
 
@@ -444,6 +463,13 @@ class SceneBroadcastService : Service() {
     }
 
     private fun stopPipelineOnly() {
+        mainHandler.removeCallbacks(diagnosticsPoll)
+        sendBroadcast(
+            Intent(ACTION_DIAGNOSTICS).apply {
+                setPackage(packageName)
+                putExtra(EXTRA_DIAGNOSTICS, "Diagnóstico de emisión · detenido.")
+            }
+        )
         detachOutputPreview()
         pipelineSet?.close()
         pipelineSet = null
@@ -574,6 +600,8 @@ class SceneBroadcastService : Service() {
         const val ACTION_STATUS = "com.streamstudio.lab.scene.STATUS"
         const val ACTION_PREVIEW_READY = "com.streamstudio.lab.scene.PREVIEW_READY"
         const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
+        const val ACTION_DIAGNOSTICS = "com.streamstudio.lab.scene.DIAGNOSTICS"
+        const val EXTRA_DIAGNOSTICS = "scene.diagnostics"
         const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
         const val EXTRA_DESTINATIONS_JSON = "scene.destinations.json"
@@ -602,6 +630,7 @@ class SceneBroadcastService : Service() {
         private const val STATUS_ACTIVE = "active"
         private const val STATUS_LIVE = "live"
         private const val STATUS_PREVIEW_PROFILE = PREF_PREVIEW_PROFILE
+        private const val DIAGNOSTICS_INTERVAL_MS = 3_000L
         private const val CHANNEL_ID = "multilike_scene"
         private const val NOTIFICATION_ID = 7311
         private const val STOP_REQUEST_CODE = 7312

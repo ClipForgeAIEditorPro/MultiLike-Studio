@@ -1,0 +1,76 @@
+package com.streamstudio.lab
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ScenePipelineDiagnosticsTest {
+    @Test
+    fun distinguishesTargetFpsFromMeasuredPerformance() {
+        val report = ScenePipelineDiagnosticsFormatter.format(
+            SceneDevicePerformanceSample(1_850L, false, 2),
+            listOf(
+                SceneCanvasPerformanceSample(
+                    label = "Vertical",
+                    width = 720,
+                    height = 1280,
+                    targetFps = 30,
+                    targetBitrateKbps = 2_500,
+                    currentOutputBitrateKbps = 2_180,
+                    rtspPlayerCount = 2,
+                    inputs = listOf(
+                        SceneInputPerformanceSample(
+                            displayName = "Gameplay",
+                            decoderName = "c2.qti.avc.decoder",
+                            width = 1920,
+                            height = 1080,
+                            droppedFrames = 7,
+                            decoderInitMs = 42,
+                            firstFrameMs = 180,
+                            averageProcessingOffsetMs = -3.5,
+                            codecErrors = 0,
+                            lastPlayerError = null
+                        )
+                    )
+                )
+            )
+        )
+
+        assertTrue(report.contains("30fps objetivo"))
+        assertFalse(report.contains("30fps reales"))
+        assertTrue(report.contains("salida 2180kb/s"))
+        assertTrue(report.contains("drops 7"))
+        assertTrue(report.contains("primer frame 180ms"))
+        assertTrue(report.contains("proc -3.5ms"))
+        assertTrue(report.contains("térmica moderada"))
+    }
+
+    @Test
+    fun thermalStatusHasStableHumanReadableLabels() {
+        assertTrue(ScenePipelineDiagnosticsFormatter.thermalLabel(null) == "N/D")
+        assertTrue(ScenePipelineDiagnosticsFormatter.thermalLabel(0) == "normal")
+        assertTrue(ScenePipelineDiagnosticsFormatter.thermalLabel(3) == "severa")
+        assertTrue(ScenePipelineDiagnosticsFormatter.thermalLabel(4) == "crítica")
+        assertTrue(ScenePipelineDiagnosticsFormatter.thermalLabel(99) == "desconocida")
+    }
+
+    @Test
+    fun diagnosticsFormatterDoesNotAcceptStreamEndpointFields() {
+        val report = ScenePipelineDiagnosticsFormatter.format(
+            SceneDevicePerformanceSample(null, null, null),
+            listOf(
+                SceneCanvasPerformanceSample(
+                    "Horizontal", 1280, 720, 30, 2_500, null, 1,
+                    listOf(
+                        SceneInputPerformanceSample(
+                            "Juego", "decoder", 1280, 720, 0, null, null,
+                            null, 0, null
+                        )
+                    )
+                )
+            )
+        )
+        assertFalse(report.contains("rtsp://"))
+        assertFalse(report.contains("rtmp://"))
+    }
+}
