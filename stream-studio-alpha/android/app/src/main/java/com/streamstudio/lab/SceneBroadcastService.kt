@@ -337,6 +337,12 @@ class SceneBroadcastService : Service(), ConnectChecker {
     }
 
     private fun publishStatus(message: String) {
+        getSharedPreferences(STATUS_PREFS, MODE_PRIVATE).edit()
+            .putString(STATUS_TEXT, message)
+            .putBoolean(STATUS_ACTIVE, foreground)
+            .putBoolean(STATUS_LIVE, message.startsWith("EN DIRECTO"))
+            .apply()
+
         sendBroadcast(
             Intent(ACTION_STATUS).apply {
                 setPackage(packageName)
@@ -347,6 +353,21 @@ class SceneBroadcastService : Service(), ConnectChecker {
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildNotification(message))
         }
+    }
+
+    private fun markInactive() {
+        val preferences = getSharedPreferences(STATUS_PREFS, MODE_PRIVATE)
+        val previous = preferences.getString(STATUS_TEXT, "").orEmpty()
+        val finalMessage = if (previous.startsWith("EN DIRECTO")) {
+            "Emisión finalizada"
+        } else {
+            previous.ifBlank { "Emisión detenida" }
+        }
+        preferences.edit()
+            .putString(STATUS_TEXT, finalMessage)
+            .putBoolean(STATUS_ACTIVE, false)
+            .putBoolean(STATUS_LIVE, false)
+            .apply()
     }
 
     private fun createNotificationChannel() {
