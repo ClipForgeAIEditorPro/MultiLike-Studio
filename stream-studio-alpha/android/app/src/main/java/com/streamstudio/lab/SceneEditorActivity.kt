@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -73,6 +74,7 @@ class SceneEditorActivity : Activity() {
     private var broadcastPreviewSurface: Surface? = null
     private var pendingBroadcastStart: PendingBroadcastStart? = null
     private var outputPreviewAttachRequested = false
+    private var selectedLiveLayerId: String? = null
     private val pendingLiveLayouts = linkedMapOf<String, SceneLayerLayout>()
     private var liveLayoutDispatchScheduled = false
     private var captureHealthPollInFlight = false
@@ -142,6 +144,7 @@ class SceneEditorActivity : Activity() {
                     message.contains("rechazó", ignoreCase = true) ||
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
+                    selectedLiveLayerId = null
                     removeBroadcastPreviewView(sendDetach = false)
                     canvasTitle.text = "VISTA PREVIA · RTSP por USB"
                     stopBroadcastButton.isEnabled = false
@@ -696,11 +699,10 @@ class SceneEditorActivity : Activity() {
                 runCatching { player.release() }
             }
             layer.player = null
-            layer.frame.setBackgroundColor(Color.TRANSPARENT)
             layer.frame.removeView(layer.playerView)
-            layer.stateLabel.text = "EN DIRECTO · mueve / cambia tamaño"
-            layer.stateLabel.setTextColor(Color.rgb(72, 207, 231))
         }
+        selectedLiveLayerId = layers.firstOrNull()?.stream?.sourceId
+        updateLiveLayerChrome()
         canvasTitle.text = "VISTA PREVIA · ESCENA COMPUESTA EN DIRECTO"
         status.text = "Vista previa del mismo lienzo que se está transmitiendo."
         startBroadcastButton.isEnabled = false
@@ -870,7 +872,12 @@ class SceneEditorActivity : Activity() {
                     downY = event.rawY
                     originX = x
                     originY = y
-                    if (!broadcastActive) view.bringToFront()
+                    if (!broadcastActive) {
+                        view.bringToFront()
+                    } else {
+                        selectedLiveLayerId = layer.stream.sourceId
+                        updateLiveLayerChrome()
+                    }
                     canvas.invalidate()
                     true
                 }
@@ -909,6 +916,29 @@ class SceneEditorActivity : Activity() {
                 liveLayoutDispatchScheduled = true
                 serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
             }
+        }
+    }
+
+    private fun updateLiveLayerChrome() {
+        layers.forEach { layer ->
+            val selected = layer.stream.sourceId == selectedLiveLayerId
+            layer.frame.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                setColor(Color.TRANSPARENT)
+                setStroke(
+                    dp(if (selected) 2 else 1),
+                    if (selected) Color.rgb(72, 207, 231) else Color.rgb(108, 120, 139)
+                )
+                cornerRadius = dp(3).toFloat()
+            }
+            layer.stateLabel.text = if (selected) {
+                "SELECCIONADA · arrastra / pellizca"
+            } else {
+                "EN DIRECTO"
+            }
+            layer.stateLabel.setTextColor(
+                if (selected) Color.rgb(72, 207, 231) else Color.WHITE
+            )
         }
     }
 
