@@ -114,3 +114,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - R8 emitió avisos no bloqueantes de metadatos Kotlin; siguen pendientes de evaluación antes de fijar la herramienta de ofuscación para Release.
 - No se publicó artefacto APK en esta ejecución. No se instaló ni probó en el Motorola Edge 50 Fusion.
 - Pendiente para Dual Canvas real: dos compositores GL, dos encoders, fan-out PCM con timestamps comunes, transformación independiente por lienzo, preview/editor de ambos formatos y medición térmica/FPS.
+
+
+## PCM fan-out — estabilización de reloj y ciclo de suscriptores (commit 0bc8efff300a72b71f47e0acd07910e515f565d4)
+- La mezcla se consume una sola vez por intervalo y cada encoder recibe una copia de PCM independiente con el mismo timestamp.
+- Reloj de timestamps inyectable para pruebas locales; producción mantiene el reloj monotónico de RootEncoder.
+- El bus borra audio residual al conectar el primer suscriptor y detiene su tarea programada y limpia las colas al desconectarse el último. Evita reproducir PCM antiguo en reconexiones y no deja el hilo de mezcla trabajando sin receptores.
+- Las pruebas verifican entrega sincronizada a dos receptores, aislamiento de buffers y continuidad del segundo receptor cuando se detiene el primero.
+- GitHub Actions: [ejecución 50536693868](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50536693868), commit `0bc8efff300a72b71f47e0acd07910e515f565d4`: `:app:testDebugUnitTest` y `:app:assembleDebug` completados; `BUILD SUCCESSFUL in 1m 56s`, 37 tareas ejecutadas.
+- **Límite actual:** el bus PCM ya existe, pero todavía no está conectado a dos instancias de encoder en `SceneBroadcastService`. Dual Canvas de emisión sigue pendiente. Sin prueba física de Motorola Edge 50 Fusion; no se publicó APK.
