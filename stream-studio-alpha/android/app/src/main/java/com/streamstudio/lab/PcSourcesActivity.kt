@@ -432,6 +432,7 @@ class PcSourcesActivity : Activity() {
             for (source in group) {
                 val stream = activeStreams[source.id]
                 val running = stream?.state == "active"
+                val controllable = stream?.state in setOf("active", "starting", "stalled")
                 val pending = source.id in pendingActions
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -450,15 +451,21 @@ class PcSourcesActivity : Activity() {
                     pending -> "CAMBIANDO ESTADO…"
                     running && source.mediaType == "video" -> "CAPTURA ACTIVA · " + (activeProfileLabel ?: "PERFIL EQUILIBRADO")
                     running -> "CAPTURA ACTIVA"
+                    stream?.state == "starting" -> "INICIANDO · ESPERANDO SEÑAL"
+                    stream?.state == "stalled" -> "SIN SEÑAL · PROCESO AÚN ABIERTO"
                     stream?.state == "failed" -> "CAPTURA FINALIZADA · código " + (stream.exitCode ?: "—")
                     else -> "DETENIDA"
                 }
-                val stateColor = if (running) Color.rgb(91, 214, 159) else Color.rgb(176, 184, 199)
+                val stateColor = when (stream?.state) {
+                    "active" -> Color.rgb(91, 214, 159)
+                    "stalled", "failed" -> Color.rgb(245, 186, 80)
+                    else -> Color.rgb(176, 184, 199)
+                }
                 card.addView(label(stateText, 11f, stateColor).apply {
                     setPadding(0, dp(8), 0, dp(4))
                 })
 
-                if (running && !stream?.streamUrl.isNullOrBlank()) {
+                if (controllable && !stream?.streamUrl.isNullOrBlank()) {
                     card.addView(label(
                         stream?.streamUrl.orEmpty(),
                         10f,
@@ -466,7 +473,7 @@ class PcSourcesActivity : Activity() {
                     ))
                 }
 
-                if (running && source.mediaType == "video") {
+                if (controllable && source.mediaType == "video") {
                     val progressLabel = label("", 11f, Color.rgb(145, 154, 170)).apply {
                         setPadding(0, dp(6), 0, 0)
                     }
@@ -495,7 +502,7 @@ class PcSourcesActivity : Activity() {
                     val profilePicker = Spinner(this).apply {
                         this.adapter = adapter
                         setSelection(selectedIndex)
-                        isEnabled = !pending && !running
+                        isEnabled = !pending && !controllable
                         onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                             override fun onItemSelected(
                                 parent: AdapterView<*>?,
@@ -515,11 +522,11 @@ class PcSourcesActivity : Activity() {
                 }
 
                 val action = Button(this).apply {
-                    text = if (running) "Detener fuente" else "Iniciar fuente"
+                    text = if (controllable) "Detener fuente" else "Iniciar fuente"
                     isEnabled = !pending && (source.availability == "detected")
                     setOnClickListener {
                         val profileId = selectedCaptureProfiles[source.id] ?: PcCaptureProfile.DEFAULT_ID
-                        performSourceAction(source, running, profileId)
+                        performSourceAction(source, controllable, profileId)
                     }
                 }
                 card.addView(action, LinearLayout.LayoutParams(
