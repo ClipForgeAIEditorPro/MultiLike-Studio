@@ -113,7 +113,7 @@ internal object PcAgentClient {
         val body = JSONObject()
             .put("sourceId", sourceId)
             .put("captureProfile", captureProfile)
-        val root = JSONObject(request("POST", "/v1/source/start", body))
+        val root = JSONObject(request("POST", "/v1/source/start", body, readTimeoutMs = 20_000))
         if (!root.optBoolean("ok", false)) {
             throw IOException(root.optString("error", "No se pudo iniciar la fuente."))
         }
@@ -135,11 +135,16 @@ internal object PcAgentClient {
         }
     }
 
-    private fun request(method: String, path: String, payload: JSONObject? = null): String {
+    private fun request(
+        method: String,
+        path: String,
+        payload: JSONObject? = null,
+        readTimeoutMs: Int = 10_000
+    ): String {
         val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 3_000
-            readTimeout = 10_000
+            readTimeout = readTimeoutMs
             useCaches = false
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Cache-Control", "no-cache")
