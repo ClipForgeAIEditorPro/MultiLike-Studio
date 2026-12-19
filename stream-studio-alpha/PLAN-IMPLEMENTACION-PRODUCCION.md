@@ -85,7 +85,8 @@ Aceptación: prueba privada de emisión con sincronía A/V y fallos inducidos; n
 - [Implementado + CI] Editor vertical independiente antes del directo, con vista esquemática, selección de capa, geometría, opacidad, visibilidad, giro, bloqueo y crop; se conserva intacto el lienzo horizontal.
 - [Implementado + CI] Preview/monitor ajustado al perfil del primer destino; los controles horizontales no se aplican a una emisión vertical.
 - [Límite conocido] Los decodificadores RTSP no se comparten todavía entre perfiles: con dos fuentes y dos formatos se pueden abrir hasta cuatro decodificadores Media3 más dos encoders. Fallback conjunto de calidad baja escalones de salida si ambos perfiles no se preparan en el mismo nivel.
-- [Pendiente de aceptación física] Medir memoria, número real de instancias MediaCodec, FPS, latencia A/V y temperatura durante 30–60 minutos en el Edge 50 Fusion. Ajustar los perfiles según los datos reales del teléfono.
+- [Implementado + CI] Panel de diagnóstico en vivo: FPS objetivo y FPS de salida RootEncoder, bitrate reportado, decodificadores/fuente, resolución, frames descartados, init/primer frame/offset, codec errors, PSS de la app, CPU del proceso, RAM libre y estado térmico; refresco cada 3 s, caducidad del FPS tras 5 s y filtrado de claves/URLs.
+- [Pendiente de aceptación física] Medir memoria, número real de instancias MediaCodec, FPS de salida, latencia A/V y temperatura durante 30–60 minutos en el Edge 50 Fusion. Ajustar los perfiles según los datos reales del teléfono.
 
 Aceptación: CI verde más prueba física prolongada en el Edge 50 Fusion; CI por sí sola no es aceptación de hardware.
 

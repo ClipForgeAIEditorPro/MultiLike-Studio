@@ -260,9 +260,8 @@ internal class SceneOutputPipelineSet(
         val cpuDelta = cpuNow - cpuBefore
         if (elapsedDelta <= 0L || cpuDelta < 0L) return@synchronized null
 
-        val processorCount = java.lang.Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        (cpuDelta.toDouble() * 100.0 / (elapsedDelta.toDouble() * processorCount))
-            .coerceIn(0.0, 100.0)
+        val processorCount = java.lang.Runtime.getRuntime().availableProcessors()
+        SceneProcessCpuPolicy.percent(cpuDelta, elapsedDelta, processorCount)
     }
 
     fun diagnosticsSnapshot(): String {

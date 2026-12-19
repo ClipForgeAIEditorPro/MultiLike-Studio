@@ -1,10 +1,21 @@
 package com.streamstudio.lab
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScenePipelineDiagnosticsTest {
+    @Test
+    fun processCpuPercentIsNormalizedAndClampedToTotalCoreCapacity() {
+        assertEquals(12.5, SceneProcessCpuPolicy.percent(500L, 1_000L, 4)!!, 0.001)
+        assertEquals(100.0, SceneProcessCpuPolicy.percent(3_000L, 1_000L, 2)!!, 0.001)
+        assertNull(SceneProcessCpuPolicy.percent(-1L, 1_000L, 4))
+        assertNull(SceneProcessCpuPolicy.percent(10L, 0L, 4))
+        assertNull(SceneProcessCpuPolicy.percent(10L, 1_000L, 0))
+    }
+
     @Test
     fun distinguishesTargetFpsFromMeasuredPerformance() {
         val report = ScenePipelineDiagnosticsFormatter.format(

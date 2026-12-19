@@ -40,6 +40,17 @@ internal data class SceneDevicePerformanceSample(
  * Source URLs, RTMP endpoints and stream keys are intentionally not accepted
  * by this formatter, so they cannot leak into UI status text.
  */
+
+
+/** Normalizes this process' CPU time to total available CPU capacity. */
+internal object SceneProcessCpuPolicy {
+    fun percent(cpuDeltaMs: Long, elapsedDeltaMs: Long, processorCount: Int): Double? {
+        if (cpuDeltaMs < 0L || elapsedDeltaMs <= 0L || processorCount <= 0) return null
+        return (cpuDeltaMs.toDouble() * 100.0 /
+            (elapsedDeltaMs.toDouble() * processorCount.toDouble())).coerceIn(0.0, 100.0)
+    }
+}
+
 internal object ScenePipelineDiagnosticsFormatter {
     fun format(
         device: SceneDevicePerformanceSample,
