@@ -22,19 +22,15 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
-import com.pedro.common.ConnectChecker
-import com.pedro.encoder.input.sources.video.NoVideoSource
 import com.pedro.library.base.StreamBase
-import com.pedro.library.multiple.MultiStream
-import com.pedro.library.rtmp.RtmpStream
-import com.pedro.library.util.streamclient.RtmpStreamClient
 import org.json.JSONObject
 
 @UnstableApi
-class SceneBroadcastService : Service(), ConnectChecker {
+class SceneBroadcastService : Service() {
 
     private data class VideoInput(
         val sourceId: String,
+        val kind: String,
         val displayName: String,
         val streamUrl: String,
         val layout: SceneLayerLayout
@@ -51,21 +47,16 @@ class SceneBroadcastService : Service(), ConnectChecker {
         val videos: List<VideoInput>,
         val audios: List<AudioInput>,
         val microphoneVolume: Float,
-        val systemVolume: Float
+        val systemVolume: Float,
+        val canvasCompositions: List<SceneCanvasComposition>
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    // Preview alias only; pipelineSet owns every independent output StreamBase.
     private var stream: StreamBase? = null
-    private var streamClient: RtmpStreamClient? = null
-    private var multiDestinationAdapter: RootEncoderMultiDestinationAdapter? = null
-    private var multiDestinationCount = 0
-    private var multiLiveCount = 0
-    private var audioSource: PcmMixAudioSource? = null
-    private val videoPlayers = mutableListOf<ExoPlayer>()
+    private var pipelineSet: SceneOutputPipelineSet? = null
+    private var audioBus: PcmMixAudioBus? = null
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
-    private val surfaceFilters = mutableListOf<SceneSurfaceLayer>()
-    private val surfaceFiltersBySource = mutableMapOf<String, SceneSurfaceLayer>()
-    private val cropTransformationsBySource = mutableMapOf<String, SceneCropTransformation>()
     private var outputPreviewSurface: Surface? = null
     private var outputPreviewAttached = false
     private var previewAttachGeneration = 0
@@ -90,7 +81,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
             ACTION_SET_VOLUME -> {
                 val kind = intent.getStringExtra(EXTRA_SOURCE_KIND).orEmpty()
                 val volume = intent.getFloatExtra(EXTRA_VOLUME, 1f)
-                runCatching { audioSource?.setSourceVolume(kind, volume) }
+                runCatching { audioBus?.setSourceVolume(kind, volume) }
             }
             ACTION_ATTACH_PREVIEW -> {
                 val surface = readPreviewSurface(intent)
@@ -153,106 +144,58 @@ class SceneBroadcastService : Service(), ConnectChecker {
         previewHeight: Int,
         destinationsJson: String
     ) {
-        // Keep destination validation independent from the encoder implementation.
-        // The endpoint can contain a private stream key; never include it in logs/status.
+        // Validate routing before allocating codec, GL or decoder resources.
         val destinations = parseBroadcastDestinations(destinationsJson, endpoint)
-        val outputGroup = SceneOutputRoutingPolicy.requireCurrentServiceGroup(destinations)
-        val useMultiDestination = outputGroup.destinations.size > 1
+        val outputGroups = SceneOutputRoutingPolicy.groupDestinations(destinations)
         stopPipelineOnly()
 
         val request = parseSceneRequest(configJson)
-        reconnectAllowed = !useMultiDestination
-        reconnectAttempts = 0
-        terminalFailure = false
-        multiDestinationCount = if (useMultiDestination) destinations.size else 0
-        multiLiveCount = 0
+        val compositionsByProfile = request.canvasCompositions.associateBy { it.profile }
+        val videoInputsByProfile = outputGroups.associate { group ->
+            val composition = compositionsByProfile[group.profile]
+                ?: throw IllegalStateException("No composition exists for ${group.profile.label}.")
+            val inputs = composition.layers.mapNotNull { layer ->
+                val input = request.videos.firstOrNull { it.sourceId == layer.sourceId }
+                    ?: return@mapNotNull null
+                ScenePipelineVideoInput(input.sourceId, input.displayName, input.streamUrl, layer)
+            }
+            require(inputs.isNotEmpty()) { "The ${group.profile.label} canvas has no video inputs." }
+            group.profile to inputs
+        }
 
-        var selectedProfile: RtmpVideoProfile? = null
-        for (profile in RtmpVideoProfilePolicy.candidates(outputGroup.profile)) {
-            val source = PcmMixAudioSource()
-            if (useMultiDestination) {
-                val adapter = RootEncoderMultiDestinationAdapter(
-                    applicationContext,
-                    destinations,
-                    NoVideoSource(),
-                    source,
-                    object : RootEncoderMultiDestinationAdapter.Listener {
-                        override fun onDestinationStatus(status: DestinationStatus) {
-                            mainHandler.post {
-                                val snapshot = multiDestinationAdapter?.snapshot().orEmpty()
-                                multiLiveCount = snapshot.count { it.state == DestinationState.LIVE }
-                                val failed = snapshot.count { it.state == DestinationState.FAILED }
-                                val connecting = snapshot.count {
-                                    it.state == DestinationState.CONNECTING ||
-                                        it.state == DestinationState.RETRYING
-                                }
-                                val message = when {
-                                    multiLiveCount == multiDestinationCount ->
-                                        "EN DIRECTO · $multiLiveCount/$multiDestinationCount destinos activos"
-                                    multiLiveCount > 0 ->
-                                        "EN DIRECTO · $multiLiveCount/$multiDestinationCount · $failed con error · $connecting conectando"
-                                    else ->
-                                        "Conectando destinos · $connecting pendientes · $failed con error"
-                                }
-                                publishStatus(message)
-                            }
-                        }
+        val bus = PcmMixAudioBus()
+        audioBus = bus
+        bus.setSourceVolume("microphone", request.microphoneVolume)
+        bus.setSourceVolume("system_audio", request.systemVolume)
 
-                        override fun onDestinationBitrate(destinationId: String, bitrateKbps: Long) {
-                            // Keep aggregate status stable; destination bitrate is tracked by the adapter.
-                        }
-                    }
-                )
-                val videoReady = runCatching {
-                    adapter.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
-                }.getOrDefault(false)
-                val audioReady = videoReady && runCatching {
-                    adapter.prepareAudio(48_000, true, 128_000, false, false)
-                }.getOrDefault(false)
-                if (videoReady && audioReady) {
-                    multiDestinationAdapter = adapter
-                    stream = adapter.streamBase
-                    audioSource = source
-                    selectedProfile = profile
-                    break
+        lateinit var coordinator: SceneOutputPipelineSet
+        coordinator = SceneOutputPipelineSet(
+            applicationContext,
+            outputGroups,
+            videoInputsByProfile,
+            bus
+        ) { message ->
+            mainHandler.post {
+                if (pipelineSet !== coordinator) return@post
+                publishStatus(message)
+                if (coordinator.allFailed) {
+                    mainHandler.postDelayed({
+                        if (pipelineSet === coordinator && coordinator.allFailed) stopSceneAfterFailure()
+                    }, 500L)
                 }
-                runCatching { adapter.release() }
-            } else {
-                val candidate = RtmpStream(applicationContext, this, NoVideoSource(), source)
-                val videoReady = runCatching {
-                    candidate.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
-                }.getOrDefault(false)
-                val audioReady = videoReady && runCatching {
-                    candidate.prepareAudio(48_000, true, 128_000, false, false)
-                }.getOrDefault(false)
-                if (videoReady && audioReady) {
-                    stream = candidate
-                    audioSource = source
-                    selectedProfile = profile
-                    break
-                }
-                runCatching { candidate.release() }
             }
         }
 
-        val profile = selectedProfile ?: throw IllegalStateException("No compatible video/audio encoder profile.")
-        val current = stream ?: throw IllegalStateException("Scene encoder is missing.")
-        if (!useMultiDestination) configureRtmpClient(current as RtmpStream)
-        current.getGlInterface().setForceRender(true, profile.fps)
-
-        audioSource?.setSourceVolume("microphone", request.microphoneVolume)
-        audioSource?.setSourceVolume("system_audio", request.systemVolume)
-
-        request.videos.sortedBy { it.layout.z }.forEach { input ->
-            addVideoInput(current, input, profile.width, profile.height)
-        }
+        coordinator.prepare()
+        pipelineSet = coordinator
+        stream = coordinator.previewStream
 
         request.audios.forEach { input ->
             audioReceivers += LaptopRtspAudioReceiver(
                 applicationContext,
                 input.kind,
                 input.streamUrl,
-                audioSource ?: throw IllegalStateException("Audio mixer is unavailable.")
+                bus
             ) { error ->
                 mainHandler.post {
                     publishStatus("Audio de laptop no disponible: " + error.take(90))
@@ -260,19 +203,8 @@ class SceneBroadcastService : Service(), ConnectChecker {
             }
         }
 
-        if (useMultiDestination) {
-            publishStatus("Iniciando ${destinations.size} destinos RTMP…")
-            destinations.forEach { destination ->
-                multiDestinationAdapter?.startDestination(destination.id)
-                    ?: throw IllegalStateException("Multi-destination engine unavailable.")
-            }
-        } else {
-            publishStatus("Enviando escena al servidor RTMP…")
-            current.startStream(destinations.single().endpoint)
-        }
-        if (previewSurface != null) {
-            attachOutputPreview(previewSurface, previewWidth, previewHeight)
-        }
+        coordinator.start()
+        if (previewSurface != null) attachOutputPreview(previewSurface, previewWidth, previewHeight)
     }
 
     @Suppress("DEPRECATION")
@@ -421,8 +353,11 @@ class SceneBroadcastService : Service(), ConnectChecker {
                     )
                 )
             )
+            val kind = item.optString("kind", "window")
+            require(kind == "window" || kind == "camera")
             videos += VideoInput(
                 sourceId,
+                kind,
                 item.optString("displayName", "Vídeo"),
                 streamUrl,
                 layout
@@ -445,102 +380,39 @@ class SceneBroadcastService : Service(), ConnectChecker {
             )
         }
 
+        val defaultLayers = videos.map { input ->
+            ScenePresetLayer(input.sourceId, input.kind, input.displayName, input.layout)
+        }
+        val defaultCompositions = SceneCanvasCompositionPolicy.defaultCompositions(defaultLayers)
+        val suppliedCompositions = root.optString("canvasCompositions", "")
+            .takeIf { it.isNotBlank() }
+            ?.let(ScenePresetStore::decodeCanvasCompositionsJson)
+            ?: defaultCompositions
+        val suppliedByProfile = suppliedCompositions.associateBy { it.profile }
+
+        // Exact source IDs win. A kind fallback is allowed only when unambiguous.
+        val resolvedCompositions = defaultCompositions.map { defaults ->
+            val saved = suppliedByProfile[defaults.profile] ?: defaults
+            val resolvedLayers = videos.map { video ->
+                val exact = saved.layers.firstOrNull { it.sourceId == video.sourceId }
+                val fallback = saved.layers.filter { it.kind == video.kind }.singleOrNull()
+                val defaultLayer = defaults.layers.first { it.sourceId == video.sourceId }
+                (exact ?: fallback ?: defaultLayer).copy(
+                    sourceId = video.sourceId,
+                    kind = video.kind,
+                    displayName = video.displayName
+                )
+            }
+            SceneCanvasCompositionPolicy.clamp(defaults.copy(layers = resolvedLayers))
+        }
+
         return SceneRequest(
             videos,
             audios,
             root.optDouble("microphoneVolume", 1.0).toFloat().coerceIn(0f, 1f),
-            root.optDouble("systemVolume", 1.0).toFloat().coerceIn(0f, 1f)
+            root.optDouble("systemVolume", 1.0).toFloat().coerceIn(0f, 1f),
+            resolvedCompositions
         )
-    }
-
-    private fun addVideoInput(
-        current: StreamBase,
-        input: VideoInput,
-        outputWidth: Int,
-        outputHeight: Int
-    ) {
-        val cropTransformation = SceneCropTransformation(input.layout.crop)
-        cropTransformationsBySource[input.sourceId] = cropTransformation
-        lateinit var filter: SceneSurfaceLayer
-        filter = SceneSurfaceLayer { surfaceTexture ->
-            mainHandler.post {
-                if (terminalFailure || stream !== current) return@post
-                runCatching {
-                    filter.setDefaultBufferSize(outputWidth, outputHeight)
-                    val surface = filter.surface ?: return@runCatching
-                    var player: ExoPlayer? = null
-                    try {
-                        val created = ExoPlayer.Builder(applicationContext)
-                            .setLoadControl(
-                                DefaultLoadControl.Builder()
-                                    .setBufferDurationsMs(300, 1_000, 100, 250)
-                                    .build()
-                            )
-                            .build()
-                        player = created
-                        // Register ownership immediately: every later setup step may fail.
-                        videoPlayers += created
-                        created.volume = 0f
-                        created.trackSelectionParameters = created.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                            .build()
-                        created.setVideoEffects(listOf(cropTransformation))
-                        created.setVideoSurface(surface)
-                        signalVideoOutputResolution(created, outputWidth, outputHeight)
-                        // ADB reverse carries the RTSP control/data path over the USB tunnel.
-                        // Force interleaved RTP over TCP so broadcast does not depend on UDP
-                        // forwarding through the USB tunnel.
-                        val rtspSource = RtspMediaSource.Factory()
-                            .setForceUseRtpTcp(true)
-                            .createMediaSource(MediaItem.fromUri(input.streamUrl))
-                        created.setMediaSource(rtspSource)
-                        created.addListener(object : Player.Listener {
-                            override fun onPlayerError(error: PlaybackException) {
-                                publishStatus("Se perdió la señal de " + input.displayName.take(60))
-                            }
-                        })
-                        created.prepare()
-                        created.playWhenReady = true
-                    } catch (error: Exception) {
-                        player?.let { failedPlayer ->
-                            videoPlayers.remove(failedPlayer)
-                            runCatching { failedPlayer.release() }
-                        }
-                        if (cropTransformationsBySource[input.sourceId] === cropTransformation) {
-                            cropTransformationsBySource.remove(input.sourceId)
-                        }
-                        throw error
-                    }
-                }.onFailure {
-                    publishStatus("No se pudo abrir la señal de " + input.displayName.take(60))
-                }
-            }
-        }
-        val transform = SceneLayoutPolicy.spriteTransform(input.layout)
-        filter.setScale(transform.scaleX * 100f, transform.scaleY * 100f)
-        filter.setPosition(transform.positionX * 100f, transform.positionY * 100f)
-        filter.setRotation(transform.rotationDegrees)
-        filter.setAlpha(SceneLayerVisibilityPolicy.alpha(input.layout.visible, input.layout.opacity))
-        surfaceFilters += filter
-        surfaceFiltersBySource[input.sourceId] = filter
-        current.getGlInterface().addFilter(filter.render)
-    }
-
-    /**
-     * Media3 requires the direct Surface output size to be sent to its video
-     * renderer after setVideoEffects(). Cropping preserves these dimensions.
-     */
-    private fun signalVideoOutputResolution(player: ExoPlayer, width: Int, height: Int) {
-        val outputSize = Size(width.coerceAtLeast(1), height.coerceAtLeast(1))
-        for (index in 0 until player.rendererCount) {
-            if (player.getRendererType(index) == C.TRACK_TYPE_VIDEO) {
-                player.createMessage(player.getRenderer(index))
-                    .setType(Renderer.MSG_SET_VIDEO_OUTPUT_RESOLUTION)
-                    .setPayload(outputSize)
-                    .send()
-            }
-        }
     }
 
     private fun updateLiveVideoLayer(intent: Intent) {
@@ -563,62 +435,29 @@ class SceneBroadcastService : Service(), ConnectChecker {
         )
         if (!x.isFinite() || !y.isFinite() || !width.isFinite() || !opacity.isFinite()) return
 
-        val filter = surfaceFiltersBySource[sourceId] ?: return
         val layout = SceneLayoutPolicy.clamp(
             SceneLayerLayout(
                 x = x, y = y, width = width, z = 0,
-                visible = visible,
-                opacity = opacity,
-                rotationDegrees = rotationDegrees,
-                crop = crop
+                visible = visible, opacity = opacity,
+                rotationDegrees = rotationDegrees, crop = crop
             )
         )
-        val transform = SceneLayoutPolicy.spriteTransform(layout)
-        // Update the existing sprite transform. Recreating it would replace its
-        // SurfaceTexture and interrupt the RTSP decoder.
-        filter.setScale(transform.scaleX * 100f, transform.scaleY * 100f)
-        filter.setPosition(transform.positionX * 100f, transform.positionY * 100f)
-        filter.setRotation(transform.rotationDegrees)
-        filter.setAlpha(SceneLayerVisibilityPolicy.alpha(layout.visible, layout.opacity))
-        cropTransformationsBySource[sourceId]?.update(layout.crop)
-    }
-
-    private fun configureRtmpClient(current: RtmpStream) {
-        streamClient = current.getStreamClient() as? RtmpStreamClient
-            ?: throw IllegalStateException("RTMP client unavailable.")
-        streamClient?.apply {
-            setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
-            shouldFailOnRead(true)
-            shouldSendPings(true)
-            setSocketTimeout(5_000)
-        }
+        val profile = intent.getStringExtra(EXTRA_LAYER_CANVAS_PROFILE)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { runCatching { SceneCanvasProfile.fromId(it) }.getOrNull() }
+        pipelineSet?.updateLayer(sourceId, layout, profile)
     }
 
     private fun stopPipelineOnly() {
         detachOutputPreview()
-        reconnectAllowed = false
-        reconnectAttempts = 0
-        videoPlayers.forEach { player ->
-            runCatching { player.stop() }
-            runCatching { player.release() }
-        }
-        videoPlayers.clear()
+        pipelineSet?.close()
+        pipelineSet = null
+        stream = null
+
         audioReceivers.forEach { runCatching { it.close() } }
         audioReceivers.clear()
-        surfaceFilters.clear()
-        surfaceFiltersBySource.clear()
-        cropTransformationsBySource.clear()
-        multiDestinationAdapter?.let { adapter -> runCatching { adapter.release() } }
-        multiDestinationAdapter = null
-        if (stream != null && stream !is MultiStream) {
-            runCatching { stream?.stopStream() }
-            runCatching { stream?.release() }
-        }
-        stream = null
-        streamClient = null
-        audioSource = null
-        multiDestinationCount = 0
-        multiLiveCount = 0
+        audioBus?.let { runCatching { it.close() } }
+        audioBus = null
     }
 
     private fun stopScene() {
@@ -719,59 +558,6 @@ class SceneBroadcastService : Service(), ConnectChecker {
         foreground = false
     }
 
-    override fun onConnectionStarted(url: String) {
-        publishStatus("Conectando escena al servidor…")
-    }
-
-    override fun onConnectionSuccess() {
-        reconnectAttempts = 0
-        terminalFailure = false
-        streamClient?.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
-        publishStatus("EN DIRECTO · Escena de laptop activa")
-    }
-
-    override fun onConnectionFailed(reason: String) {
-        if (!reconnectAllowed) return
-        if (RtmpRetryPolicy.isRetryable(reason)) {
-            val delayMs = RtmpRetryPolicy.delayMs(reconnectAttempts)
-            val scheduled = runCatching { streamClient?.reTry(delayMs, reason) == true }.getOrDefault(false)
-            if (scheduled) {
-                reconnectAttempts = (reconnectAttempts + 1).coerceAtMost(RtmpRetryPolicy.MAX_ATTEMPTS)
-                publishStatus(
-                    "Conexión interrumpida · reintento " + reconnectAttempts + "/" +
-                        RtmpRetryPolicy.MAX_ATTEMPTS + " en " + delayMs / 1000L + "s"
-                )
-                return
-            }
-        }
-        terminalFailure = true
-        reconnectAllowed = false
-        publishStatus("No se pudo conectar. Revisa la clave y el destino.")
-        mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
-    }
-
-    override fun onDisconnect() {
-        if (!terminalFailure && reconnectAllowed) {
-            publishStatus("Desconectado del servidor.")
-            mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
-        }
-    }
-
-    override fun onAuthError() {
-        terminalFailure = true
-        reconnectAllowed = false
-        publishStatus("El servidor rechazó la clave de transmisión.")
-        mainHandler.postDelayed({ stopSceneAfterFailure() }, 500)
-    }
-
-    override fun onAuthSuccess() {
-        publishStatus("Autenticación RTMP aceptada…")
-    }
-
-    override fun onNewBitrate(bitrate: Long) {
-        publishStatus("EN DIRECTO · " + (bitrate / 1000L).coerceAtLeast(0L) + " kbps")
-    }
-
     override fun onDestroy() {
         stopPipelineOnly()
         stopForegroundSession()
@@ -808,6 +594,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val EXTRA_LAYER_CROP_ZOOM = "scene.layer.crop.zoom"
         const val EXTRA_LAYER_CROP_PAN_X = "scene.layer.crop.pan_x"
         const val EXTRA_LAYER_CROP_PAN_Y = "scene.layer.crop.pan_y"
+        const val EXTRA_LAYER_CANVAS_PROFILE = "scene.layer.canvas_profile"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"
