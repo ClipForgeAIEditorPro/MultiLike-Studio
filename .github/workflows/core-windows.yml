@@ -11,12 +11,17 @@ jobs:
       - name: Validate PowerShell syntax
         shell: powershell
         run: |
-          Get-ChildItem stream-studio-alpha/windows -Filter *.ps1 | ForEach-Object {
+          Get-ChildItem stream-studio-alpha/windows -Include *.ps1,*.psm1 -File -Recurse | ForEach-Object {
             $tokens = $null
             $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+      - name: Test source catalog
+        shell: powershell
+        run: |
+          & .\stream-studio-alpha\windows\TEST-FUENTES.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build WASAPI helper
         run: |
           cmake -S stream-studio-alpha/windows/audio-loopback -B build/audio -A x64
