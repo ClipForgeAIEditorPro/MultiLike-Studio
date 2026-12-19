@@ -82,6 +82,19 @@ class SceneLayoutHistoryTest {
     }
 
     @Test
+    fun opacityChangesAreUndoableAndRedoable() {
+        val history = SceneLayoutHistory()
+        val translucent = original.toMutableMap().apply {
+            put("camera", getValue("camera").copy(opacity = 0.42f))
+        }
+
+        history.record(original, translucent)
+
+        assertEquals(original, history.undo(translucent))
+        assertEquals(translucent, history.redo(original))
+    }
+
+    @Test
     fun boundsUndoHistory() {
         val history = SceneLayoutHistory(maxEntries = 2)
         val second = mapOf("game" to SceneLayerLayout(0.1f, 0f, 1f, 0))

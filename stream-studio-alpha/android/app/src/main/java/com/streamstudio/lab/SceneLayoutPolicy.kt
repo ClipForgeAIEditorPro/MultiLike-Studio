@@ -6,7 +6,8 @@ internal data class SceneLayerLayout(
     val width: Float,
     val z: Int,
     val locked: Boolean = false,
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val opacity: Float = 1f
 )
 
 internal object SceneLayoutPolicy {
@@ -31,12 +32,16 @@ internal object SceneLayoutPolicy {
             x = layout.x.coerceIn(0f, 1f - width),
             y = layout.y.coerceIn(0f, 1f - height),
             width = width,
-            z = layout.z.coerceAtLeast(0)
+            z = layout.z.coerceAtLeast(0),
+            opacity = if (layout.opacity.isFinite()) layout.opacity.coerceIn(0f, 1f) else 1f
         )
     }
 }
 
 
 internal object SceneLayerVisibilityPolicy {
-    fun alpha(visible: Boolean): Float = if (visible) 1f else 0f
+    fun alpha(visible: Boolean, opacity: Float = 1f): Float {
+        if (!visible) return 0f
+        return if (opacity.isFinite()) opacity.coerceIn(0f, 1f) else 1f
+    }
 }

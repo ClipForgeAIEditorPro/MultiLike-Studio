@@ -67,6 +67,20 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
+    fun clampConstrainsOpacityAndVisibilityPolicyCombinesBoth() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(
+                x = 0f, y = 0f, width = 0.3f, z = 0,
+                visible = true, opacity = 1.8f
+            )
+        )
+        assertEquals(1f, value.opacity, 0f)
+        assertEquals(0.35f, SceneLayerVisibilityPolicy.alpha(true, 0.35f), 0f)
+        assertEquals(0f, SceneLayerVisibilityPolicy.alpha(false, 0.35f), 0f)
+        assertEquals(0f, SceneLayerVisibilityPolicy.alpha(true, 0f), 0f)
+    }
+
+    @Test
     fun tinyLayerIsClampedToMinimumWidth() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.01f, z = 3)

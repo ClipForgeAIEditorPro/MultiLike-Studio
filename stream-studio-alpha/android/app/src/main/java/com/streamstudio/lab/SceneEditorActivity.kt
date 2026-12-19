@@ -74,6 +74,10 @@ class SceneEditorActivity : Activity() {
     private lateinit var selectedLayerLabel: TextView
     private lateinit var lockLayerButton: Button
     private lateinit var visibilityLayerButton: Button
+    private lateinit var opacityLabel: TextView
+    private lateinit var opacitySeekBar: SeekBar
+    private var bindingOpacityControl = false
+    private var opacityGestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var selectedLayerId: String? = null
     private val layoutHistory = SceneLayoutHistory()
     private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
@@ -276,6 +280,58 @@ class SceneEditorActivity : Activity() {
         root.addView(layerControlBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
         ).apply { topMargin = dp(4) })
+
+        val opacityBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        opacityLabel = label("Opacidad: —", 11f, Color.rgb(170, 177, 190))
+        opacitySeekBar = SeekBar(this).apply {
+            max = 100
+            progress = 100
+            isEnabled = false
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onStartTrackingTouch(seekBar: SeekBar) {
+                    opacityGestureStartSnapshot = captureLayoutSnapshot()
+                }
+
+                override fun onProgressChanged(
+                    seekBar: SeekBar,
+                    progress: Int,
+                    fromUser: Boolean
+                ) {
+                    if (!fromUser || bindingOpacityControl) return
+                    val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
+                        ?: return
+                    val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+                    val updated = SceneLayoutPolicy.clamp(
+                        current.copy(opacity = progress.coerceIn(0, 100) / 100f)
+                    )
+                    selected.frame.tag = updated
+                    applyLayerVisibility(selected, updated)
+                    opacityLabel.text = "Opacidad: " + progress.coerceIn(0, 100) + "%"
+                    if (broadcastActive) {
+                        queueLiveLayerLayoutUpdate(selected, updated)
+                        updateLiveLayerChrome()
+                    }
+                }
+
+                override fun onStopTrackingTouch(seekBar: SeekBar) {
+                    commitOpacityGesture()
+                }
+            })
+        }
+        opacityBar.addView(
+            opacityLabel,
+            LinearLayout.LayoutParams(dp(88), dp(40))
+        )
+        opacityBar.addView(
+            opacitySeekBar,
+            LinearLayout.LayoutParams(0, dp(40), 1f)
+        )
+        root.addView(opacityBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
+        ).apply { topMargin = dp(2) })
 
         canvas = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -650,6 +706,7 @@ class SceneEditorActivity : Activity() {
                 .put("width", layout.width)
                 .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0))
                 .put("visible", layout.visible)
+                .put("opacity", layout.opacity)
         }
         if (videoInputs.isEmpty()) {
             status.text = "Activa al menos el juego o la webcam antes de emitir."
@@ -1135,7 +1192,9 @@ class SceneEditorActivity : Activity() {
     private fun updateSelectedLayerControls() {
         if (!::selectedLayerLabel.isInitialized ||
             !::lockLayerButton.isInitialized ||
-            !::visibilityLayerButton.isInitialized) return
+            !::visibilityLayerButton.isInitialized ||
+            !::opacityLabel.isInitialized ||
+            !::opacitySeekBar.isInitialized) return
         val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
         if (selected == null) {
             selectedLayerLabel.text = "Capa: toca una señal para seleccionarla"
@@ -1143,6 +1202,11 @@ class SceneEditorActivity : Activity() {
             lockLayerButton.isEnabled = false
             visibilityLayerButton.text = "Ocultar"
             visibilityLayerButton.isEnabled = false
+            opacityLabel.text = "Opacidad: —"
+            bindingOpacityControl = true
+            opacitySeekBar.progress = 100
+            opacitySeekBar.isEnabled = false
+            bindingOpacityControl = false
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
@@ -1151,6 +1215,28 @@ class SceneEditorActivity : Activity() {
         lockLayerButton.isEnabled = true
         visibilityLayerButton.text = if (layout.visible) "Ocultar" else "Mostrar"
         visibilityLayerButton.isEnabled = true
+        opacityLabel.text = "Opacidad: " + (layout.opacity * 100f).roundToInt() + "%"
+        bindingOpacityControl = true
+        opacitySeekBar.progress = (layout.opacity * 100f).roundToInt().coerceIn(0, 100)
+        opacitySeekBar.isEnabled = true
+        bindingOpacityControl = false
+    }
+
+    private fun commitOpacityGesture() {
+        val before = opacityGestureStartSnapshot ?: return
+        opacityGestureStartSnapshot = null
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+    }
+
+    private fun queueLiveLayerLayoutUpdate(layer: VideoLayer, layout: SceneLayerLayout) {
+        if (!broadcastActive) return
+        pendingLiveLayouts[layer.stream.sourceId] = layout
+        if (!liveLayoutDispatchScheduled) {
+            liveLayoutDispatchScheduled = true
+            serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
+        }
     }
 
     private fun toggleSelectedLayerVisibility() {
@@ -1164,11 +1250,7 @@ class SceneEditorActivity : Activity() {
         persistLayouts()
         updateHistoryButtons()
         if (broadcastActive) {
-            pendingLiveLayouts[selected.stream.sourceId] = updated
-            if (!liveLayoutDispatchScheduled) {
-                liveLayoutDispatchScheduled = true
-                serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
-            }
+            queueLiveLayerLayoutUpdate(selected, updated)
             updateLiveLayerChrome()
         }
     }
@@ -1176,6 +1258,7 @@ class SceneEditorActivity : Activity() {
     private fun applyLayerVisibility(layer: VideoLayer, layout: SceneLayerLayout) {
         // Keep the frame and labels interactive so a hidden layer can be selected
         // and shown again; only hide the decoded picture in the editor preview.
+        layer.playerView.alpha = layout.opacity
         layer.playerView.visibility = if (layout.visible) View.VISIBLE else View.INVISIBLE
     }
 
@@ -1239,11 +1322,7 @@ class SceneEditorActivity : Activity() {
         layer.frame.tag = layout
         applyLayerLayout(layer.frame, layout)
         if (broadcastActive && layer.player == null) {
-            pendingLiveLayouts[layer.stream.sourceId] = layout
-            if (!liveLayoutDispatchScheduled) {
-                liveLayoutDispatchScheduled = true
-                serviceStatusHandler.postDelayed(liveLayoutDispatch, 60L)
-            }
+            queueLiveLayerLayoutUpdate(layer, layout)
         }
     }
 
@@ -1281,6 +1360,7 @@ class SceneEditorActivity : Activity() {
             putExtra(SceneBroadcastService.EXTRA_LAYER_Y, layout.y)
             putExtra(SceneBroadcastService.EXTRA_LAYER_WIDTH, layout.width)
             putExtra(SceneBroadcastService.EXTRA_LAYER_VISIBLE, layout.visible)
+            putExtra(SceneBroadcastService.EXTRA_LAYER_OPACITY, layout.opacity)
         }
         runCatching { startService(intent) }
     }
@@ -1320,7 +1400,8 @@ class SceneEditorActivity : Activity() {
             width = item.optDouble("width", 0.30).toFloat(),
             z = item.optInt("z", 0),
             locked = item.optBoolean("locked", false),
-            visible = item.optBoolean("visible", true)
+            visible = item.optBoolean("visible", true),
+            opacity = item.optDouble("opacity", 1.0).toFloat()
         )
     }
 
@@ -1337,7 +1418,8 @@ class SceneEditorActivity : Activity() {
                 .put("width", layout.width)
                 .put("z", layerZ)
                 .put("locked", layout.locked)
-                .put("visible", layout.visible))
+                .put("visible", layout.visible)
+                .put("opacity", layout.opacity))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }
