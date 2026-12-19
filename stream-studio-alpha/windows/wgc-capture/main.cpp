@@ -250,6 +250,7 @@ namespace {
         std::vector<uint8_t> outputFrame(frameBytes, 0);
         std::mutex frameMutex;
         bool hasFrame = false;
+        bool hasNewFrame = false;
         std::atomic<int> captureError{ 0 };
         std::atomic<uint64_t> capturedFrameCount{ 0 };
 
@@ -319,6 +320,7 @@ namespace {
                             );
                         }
                         hasFrame = true;
+                        hasNewFrame = true;
                     }
 
                     context->Unmap(stagingTexture.get(), 0);
@@ -361,8 +363,14 @@ namespace {
                 bool ready = false;
                 {
                     std::lock_guard<std::mutex> lock(frameMutex);
+                    if (hasNewFrame) {
+                        // Swap the published frame into the output buffer instead
+                        // of copying every pixel on every output tick. The old
+                        // output buffer becomes the next capture buffer.
+                        outputFrame.swap(latestFrame);
+                        hasNewFrame = false;
+                    }
                     ready = hasFrame;
-                    if (ready) outputFrame = latestFrame;
                 }
 
                 if (ready) {
