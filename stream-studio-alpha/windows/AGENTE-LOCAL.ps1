@@ -1,7 +1,7 @@
 # PowerShell 5.1. Loopback-only source control API; phone reaches it through ADB reverse USB.
 param(
     [ValidateRange(1024,65535)][int]$Port = 8766,
-    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi'
+    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'wgc'
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
@@ -171,11 +171,413 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
 
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-        $exited = $process.WaitForExit(700)
+
+        # Do not report a source as active merely because its worker survived startup.
+        # Wait for FFmpeg to confirm that it has produced real media output.
+        $ready = $false
+        $startupDeadline = (Get-Date).AddSeconds(7)
+        while ((Get-Date) -lt $startupDeadline) {
+            $process.Refresh()
+            if ($process.HasExited) { break }
+            if (Test-Path -LiteralPath $stdout) {
+                $progressLines = @(Get-Content -LiteralPath $stdout -Tail 80 -ErrorAction SilentlyContinue)
+                if ([string]$source.mediaType -eq 'video') {
+                    $ready = [bool]($progressLines | Where-Object { $_ -match '^\\s*frame=[1-9][0-9]*
+        $activeStreams[$SourceId] = [pscustomobject]@{
+            SourceId = $SourceId
+            Kind = [string]$source.kind
+            DisplayName = [string]$source.displayName
+            CaptureProfile = [string]$captureSettings.id
+            CaptureFps = [int]$captureSettings.fps
+            CaptureHeight = [int]$captureSettings.height
+            CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
+            CaptureBackend = if ([string]$source.kind -eq 'window') { $WindowCaptureBackend } else { [string]$source.backend }
+            ProcessingBackend = if ($useQsvVpp) { 'qsv-vpp' } elseif ([string]$source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') { 'compatible-fallback' } else { 'default' }
+            Process = $process
+            ProgressLogPath = $stdout
+            DiagnosticsLogPath = $stderr
+            StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+            StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
+        }
+        return @{ Status = 202; Reason = 'Accepted'; Body = @{ ok = $true; sourceId = $SourceId; state = 'starting'; streamUrl = $activeStreams[$SourceId].StreamUrl; captureProfile = $activeStreams[$SourceId].CaptureProfile } }
+    }
+    catch {
+        return @{ Status = 500; Reason = 'Internal Server Error'; Body = @{ ok = $false; error = 'capture_start_failed' } }
+    }
+}
+
+function Stop-SourceProcess([string]$SourceId) {
+    if ($SourceId -notmatch '^src-[0-9a-f]{20}$') {
+        return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_source_id' } }
+    }
+    if (-not $activeStreams.ContainsKey($SourceId)) {
+        return @{ Status = 404; Reason = 'Not Found'; Body = @{ ok = $false; error = 'source_not_running' } }
+    }
+
+    $entry = $activeStreams[$SourceId]
+    Stop-SourceWorkerProcess -Process $entry.Process
+    $activeStreams.Remove($SourceId)
+    return @{ Status = 200; Reason = 'OK'; Body = @{ ok = $true; sourceId = $SourceId; state = 'stopped' } }
+}
+
+function Get-SourceProgress([object]$Entry) {
+    $path = [string]$Entry.ProgressLogPath
+    if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
+        return $null
+    }
+
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $age = [int][math]::Floor(((Get-Date).ToUniversalTime() - $file.LastWriteTimeUtc).TotalSeconds)
+        $age = [math]::Max(0, [math]::Min(86400, $age))
+        $tail = @(Get-Content -LiteralPath $path -Tail 40 -ErrorAction Stop)
+        $captureAge = 86400
+        $captureLines = @()
+        $diagnosticsPath = [string]$Entry.DiagnosticsLogPath
+        if (-not [string]::IsNullOrWhiteSpace($diagnosticsPath) -and
+            (Test-Path -LiteralPath $diagnosticsPath)) {
+            $diagnosticsFile = Get-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
+            $captureAge = [int][math]::Floor(
+                ((Get-Date).ToUniversalTime() - $diagnosticsFile.LastWriteTimeUtc).TotalSeconds
+            )
+            $captureAge = [math]::Max(0, [math]::Min(86400, $captureAge))
+            $diagnosticTail = @(Get-Content -LiteralPath $diagnosticsPath -Tail 40 -ErrorAction Stop)
+            $captureLines = @(
+                $diagnosticTail |
+                    Where-Object { $_ -match '^\s*captured_fps=' } |
+                    Select-Object -Last 1
+            )
+        }
+        $progressParameters = @{
+            Lines = @($tail + $captureLines)
+            AgeSeconds = $age
+            CaptureAgeSeconds = $captureAge
+        }
+        return ConvertFrom-MultiLikeFfmpegProgress @progressParameters
+    }
+    catch {
+        return $null
+    }
+}
+
+function Get-ActiveStreams {
+    $items = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        $entry = $activeStreams[$sourceId]
+        $entry.Process.Refresh()
+        $progress = Get-SourceProgress -Entry $entry
+        $hasFreshOutput = $progress -and $progress.ageSeconds -le 8 -and (
+            $entry.Kind -notin @('window','camera') -or
+            ($null -ne $progress.frame -and $progress.frame -gt 0)
+        )
+        $state = if ($entry.Process.HasExited) { 'failed' } elseif ($hasFreshOutput) { 'active' } else { 'starting' }
+        $exitCode = $null
+        if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
+        $items.Add([ordered]@{
+            sourceId = $entry.SourceId
+            kind = $entry.Kind
+            displayName = $entry.DisplayName
+            captureProfile = $entry.CaptureProfile
+            captureFps = $entry.CaptureFps
+            captureHeight = $entry.CaptureHeight
+            captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
+            captureBackend = $entry.CaptureBackend
+            captureProcessing = $entry.ProcessingBackend
+            state = $state
+            processId = $entry.Process.Id
+            exitCode = $exitCode
+            startedAtUtc = $entry.StartedAtUtc
+            streamUrl = $entry.StreamUrl
+            progress = $progress
+        })
+    }
+    return @{ schemaVersion = 1; streams = $items.ToArray() }
+}
+
+$listener.Start()
+Write-Output "MultiLike local agent listening on 127.0.0.1:$Port"
+
+try {
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 4000
+            $client.SendTimeout = 4000
+            $stream = $client.GetStream()
+            $request = Read-HttpRequest -Stream $stream
+            if (-not $request) { continue }
+
+            $status = 200
+            $reason = 'OK'
+            $response = @{ ok = $false; error = 'not_found' }
+
+            if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; videoProcessing = $qsvVppStatus; windowCaptureBackend = $WindowCaptureBackend }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
+                try {
+                    $response = Get-SourceCatalog
+                }
+                catch {
+                    $status = 500
+                    $reason = 'Internal Server Error'
+                    $response = @{ ok = $false; error = 'source_catalog_unavailable' }
+                }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/streams') {
+                $response = Get-ActiveStreams
+            }
+            elseif ($request.Method -eq 'POST' -and ($request.Path -eq '/v1/source/start' -or $request.Path -eq '/v1/source/stop')) {
+                try {
+                    $payload = $request.Body | ConvertFrom-Json -ErrorAction Stop
+                    $sourceId = [string]$payload.sourceId
+                    if ($request.Path -eq '/v1/source/start') {
+                        $captureProfile = if ($null -ne $payload.captureProfile) { [string]$payload.captureProfile } else { 'balanced' }
+                        $result = Start-SourceProcess -SourceId $sourceId -CaptureProfile $captureProfile
+                    }
+                    else {
+                        $result = Stop-SourceProcess -SourceId $sourceId
+                    }
+                    $status = $result.Status
+                    $reason = $result.Reason
+                    $response = $result.Body
+                }
+                catch {
+                    $status = 400
+                    $reason = 'Bad Request'
+                    $response = @{ ok = $false; error = 'invalid_request_body' }
+                }
+            }
+            else {
+                $status = if ($request.Method -eq 'GET' -or $request.Method -eq 'POST') { 404 } else { 405 }
+                $reason = if ($status -eq 404) { 'Not Found' } else { 'Method Not Allowed' }
+            }
+
+            $json = ConvertTo-Json -InputObject $response -Depth 8 -Compress
+            Send-HttpResponse -Stream $stream -Status $status -Reason $reason -Body $json
+        }
+        catch {
+            # A malformed or disconnected client does not stop the local agent.
+        }
+        finally {
+            if ($client) { $client.Close() }
+        }
+    }
+}
+finally {
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        Stop-SourceWorkerProcess -Process $activeStreams[$sourceId].Process
+    }
+    $listener.Stop()
+}
+ } | Select-Object -First 1)
+                }
+                else {
+                    $ready = [bool]($progressLines | Where-Object { $_ -match '^\\s*progress=continue
+        $activeStreams[$SourceId] = [pscustomobject]@{
+            SourceId = $SourceId
+            Kind = [string]$source.kind
+            DisplayName = [string]$source.displayName
+            CaptureProfile = [string]$captureSettings.id
+            CaptureFps = [int]$captureSettings.fps
+            CaptureHeight = [int]$captureSettings.height
+            CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
+            CaptureBackend = if ([string]$source.kind -eq 'window') { $WindowCaptureBackend } else { [string]$source.backend }
+            ProcessingBackend = if ($useQsvVpp) { 'qsv-vpp' } elseif ([string]$source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') { 'compatible-fallback' } else { 'default' }
+            Process = $process
+            ProgressLogPath = $stdout
+            DiagnosticsLogPath = $stderr
+            StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+            StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
+        }
+        return @{ Status = 202; Reason = 'Accepted'; Body = @{ ok = $true; sourceId = $SourceId; state = 'starting'; streamUrl = $activeStreams[$SourceId].StreamUrl; captureProfile = $activeStreams[$SourceId].CaptureProfile } }
+    }
+    catch {
+        return @{ Status = 500; Reason = 'Internal Server Error'; Body = @{ ok = $false; error = 'capture_start_failed' } }
+    }
+}
+
+function Stop-SourceProcess([string]$SourceId) {
+    if ($SourceId -notmatch '^src-[0-9a-f]{20}$') {
+        return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_source_id' } }
+    }
+    if (-not $activeStreams.ContainsKey($SourceId)) {
+        return @{ Status = 404; Reason = 'Not Found'; Body = @{ ok = $false; error = 'source_not_running' } }
+    }
+
+    $entry = $activeStreams[$SourceId]
+    Stop-SourceWorkerProcess -Process $entry.Process
+    $activeStreams.Remove($SourceId)
+    return @{ Status = 200; Reason = 'OK'; Body = @{ ok = $true; sourceId = $SourceId; state = 'stopped' } }
+}
+
+function Get-SourceProgress([object]$Entry) {
+    $path = [string]$Entry.ProgressLogPath
+    if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
+        return $null
+    }
+
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $age = [int][math]::Floor(((Get-Date).ToUniversalTime() - $file.LastWriteTimeUtc).TotalSeconds)
+        $age = [math]::Max(0, [math]::Min(86400, $age))
+        $tail = @(Get-Content -LiteralPath $path -Tail 40 -ErrorAction Stop)
+        $captureAge = 86400
+        $captureLines = @()
+        $diagnosticsPath = [string]$Entry.DiagnosticsLogPath
+        if (-not [string]::IsNullOrWhiteSpace($diagnosticsPath) -and
+            (Test-Path -LiteralPath $diagnosticsPath)) {
+            $diagnosticsFile = Get-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
+            $captureAge = [int][math]::Floor(
+                ((Get-Date).ToUniversalTime() - $diagnosticsFile.LastWriteTimeUtc).TotalSeconds
+            )
+            $captureAge = [math]::Max(0, [math]::Min(86400, $captureAge))
+            $diagnosticTail = @(Get-Content -LiteralPath $diagnosticsPath -Tail 40 -ErrorAction Stop)
+            $captureLines = @(
+                $diagnosticTail |
+                    Where-Object { $_ -match '^\s*captured_fps=' } |
+                    Select-Object -Last 1
+            )
+        }
+        $progressParameters = @{
+            Lines = @($tail + $captureLines)
+            AgeSeconds = $age
+            CaptureAgeSeconds = $captureAge
+        }
+        return ConvertFrom-MultiLikeFfmpegProgress @progressParameters
+    }
+    catch {
+        return $null
+    }
+}
+
+function Get-ActiveStreams {
+    $items = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        $entry = $activeStreams[$sourceId]
+        $entry.Process.Refresh()
+        $state = if ($entry.Process.HasExited) { 'failed' } else { 'active' }
+        $exitCode = $null
+        if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
+        $progress = Get-SourceProgress -Entry $entry
+        $items.Add([ordered]@{
+            sourceId = $entry.SourceId
+            kind = $entry.Kind
+            displayName = $entry.DisplayName
+            captureProfile = $entry.CaptureProfile
+            captureFps = $entry.CaptureFps
+            captureHeight = $entry.CaptureHeight
+            captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
+            captureBackend = $entry.CaptureBackend
+            captureProcessing = $entry.ProcessingBackend
+            state = $state
+            processId = $entry.Process.Id
+            exitCode = $exitCode
+            startedAtUtc = $entry.StartedAtUtc
+            streamUrl = $entry.StreamUrl
+            progress = $progress
+        })
+    }
+    return @{ schemaVersion = 1; streams = $items.ToArray() }
+}
+
+$listener.Start()
+Write-Output "MultiLike local agent listening on 127.0.0.1:$Port"
+
+try {
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 4000
+            $client.SendTimeout = 4000
+            $stream = $client.GetStream()
+            $request = Read-HttpRequest -Stream $stream
+            if (-not $request) { continue }
+
+            $status = 200
+            $reason = 'OK'
+            $response = @{ ok = $false; error = 'not_found' }
+
+            if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; videoProcessing = $qsvVppStatus; windowCaptureBackend = $WindowCaptureBackend }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
+                try {
+                    $response = Get-SourceCatalog
+                }
+                catch {
+                    $status = 500
+                    $reason = 'Internal Server Error'
+                    $response = @{ ok = $false; error = 'source_catalog_unavailable' }
+                }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/streams') {
+                $response = Get-ActiveStreams
+            }
+            elseif ($request.Method -eq 'POST' -and ($request.Path -eq '/v1/source/start' -or $request.Path -eq '/v1/source/stop')) {
+                try {
+                    $payload = $request.Body | ConvertFrom-Json -ErrorAction Stop
+                    $sourceId = [string]$payload.sourceId
+                    if ($request.Path -eq '/v1/source/start') {
+                        $captureProfile = if ($null -ne $payload.captureProfile) { [string]$payload.captureProfile } else { 'balanced' }
+                        $result = Start-SourceProcess -SourceId $sourceId -CaptureProfile $captureProfile
+                    }
+                    else {
+                        $result = Stop-SourceProcess -SourceId $sourceId
+                    }
+                    $status = $result.Status
+                    $reason = $result.Reason
+                    $response = $result.Body
+                }
+                catch {
+                    $status = 400
+                    $reason = 'Bad Request'
+                    $response = @{ ok = $false; error = 'invalid_request_body' }
+                }
+            }
+            else {
+                $status = if ($request.Method -eq 'GET' -or $request.Method -eq 'POST') { 404 } else { 405 }
+                $reason = if ($status -eq 404) { 'Not Found' } else { 'Method Not Allowed' }
+            }
+
+            $json = ConvertTo-Json -InputObject $response -Depth 8 -Compress
+            Send-HttpResponse -Stream $stream -Status $status -Reason $reason -Body $json
+        }
+        catch {
+            # A malformed or disconnected client does not stop the local agent.
+        }
+        finally {
+            if ($client) { $client.Close() }
+        }
+    }
+}
+finally {
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        Stop-SourceWorkerProcess -Process $activeStreams[$sourceId].Process
+    }
+    $listener.Stop()
+}
+ } | Select-Object -First 1)
+                }
+            }
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 200
+        }
+
         $process.Refresh()
-        if ($exited -or $process.HasExited) {
+        if ($process.HasExited) {
             $exitCode = $process.ExitCode
-            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'capture_worker_exited'; exitCode = $exitCode; log = [IO.Path]::GetFileName($stderr) } }
+            $diagnostic = if (Test-Path -LiteralPath $stderr) {
+                (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' '
+            } else { '' }
+            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La captura terminó antes de generar medios. Revisa ' + [IO.Path]::GetFileName($stderr) + '. ' + $diagnostic; exitCode = $exitCode; log = [IO.Path]::GetFileName($stderr) } }
+        }
+        if (-not $ready) {
+            Stop-SourceWorkerProcess -Process $process
+            $diagnostic = if (Test-Path -LiteralPath $stderr) {
+                (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' '
+            } else { '' }
+            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La fuente no entregó fotogramas o audio en 7 segundos. Comprueba que la ventana no esté minimizada y que el juego esté en modo ventana sin bordes. ' + $diagnostic; log = [IO.Path]::GetFileName($stderr) } }
         }
 
         $activeStreams[$SourceId] = [pscustomobject]@{
