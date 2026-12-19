@@ -577,6 +577,7 @@ class SceneEditorActivity : Activity() {
             refreshButton.isEnabled = true
             removeBroadcastPreviewView(sendDetach = false)
             status.text = "Android no permitió iniciar la emisión: " + (error.message ?: "error")
+            if (activityStarted) refreshScene()
         }
     }
 
