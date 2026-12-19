@@ -252,9 +252,81 @@ namespace {
             return false;
         }
 
-        return SUCCEEDED(pipeline.device->CreateVideoProcessor(
-            pipeline.enumerator.get(), 0, pipeline.processor.put()
-        ));
+        if (FAILED(pipeline.device->CreateVideoProcessor(
+                pipeline.enumerator.get(), 0, pipeline.processor.put()))) {
+            return false;
+        }
+
+        // Test the actual BGRA input/output views during negotiation. Format
+        // support alone does not guarantee that this concrete pipeline can
+        // create the required D3D11 resources on the current driver.
+        D3D11_TEXTURE2D_DESC inputDesc{};
+        inputDesc.Width = static_cast<UINT>(inputWidth);
+        inputDesc.Height = static_cast<UINT>(inputHeight);
+        inputDesc.MipLevels = 1;
+        inputDesc.ArraySize = 1;
+        inputDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        inputDesc.SampleDesc.Count = 1;
+        inputDesc.Usage = D3D11_USAGE_DEFAULT;
+        inputDesc.BindFlags = 0;
+        inputDesc.CPUAccessFlags = 0;
+
+        com_ptr<ID3D11Texture2D> probeInputTexture;
+        if (FAILED(d3dDevice->CreateTexture2D(
+                &inputDesc, nullptr, probeInputTexture.put()))) {
+            return false;
+        }
+
+        D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDesc{};
+        inputViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+        inputViewDesc.Texture2D.MipSlice = 0;
+        inputViewDesc.Texture2D.ArraySlice = 0;
+        com_ptr<ID3D11VideoProcessorInputView> probeInputView;
+        if (FAILED(pipeline.device->CreateVideoProcessorInputView(
+                probeInputTexture.get(),
+                pipeline.enumerator.get(),
+                &inputViewDesc,
+                probeInputView.put()))) {
+            return false;
+        }
+
+        D3D11_TEXTURE2D_DESC outputDesc = inputDesc;
+        outputDesc.Width = static_cast<UINT>(outputWidth);
+        outputDesc.Height = static_cast<UINT>(outputHeight);
+        outputDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        com_ptr<ID3D11Texture2D> probeOutputTexture;
+        if (FAILED(d3dDevice->CreateTexture2D(
+                &outputDesc, nullptr, probeOutputTexture.put()))) {
+            return false;
+        }
+
+        D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outputViewDesc{};
+        outputViewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+        outputViewDesc.Texture2D.MipSlice = 0;
+        com_ptr<ID3D11VideoProcessorOutputView> probeOutputView;
+        if (FAILED(pipeline.device->CreateVideoProcessorOutputView(
+                probeOutputTexture.get(),
+                pipeline.enumerator.get(),
+                &outputViewDesc,
+                probeOutputView.put()))) {
+            return false;
+        }
+
+        // The default stream destination rectangle is empty, which produces
+        // no pixels. Set full-frame rectangles so every output pixel is written.
+        const RECT sourceRect{ 0, 0, inputWidth, inputHeight };
+        const RECT streamDestRect{ 0, 0, outputWidth, outputHeight };
+        const RECT outputTargetRect{ 0, 0, outputWidth, outputHeight };
+        pipeline.context->VideoProcessorSetStreamSourceRect(
+            pipeline.processor.get(), 0, TRUE, &sourceRect
+        );
+        pipeline.context->VideoProcessorSetStreamDestRect(
+            pipeline.processor.get(), 0, TRUE, &streamDestRect
+        );
+        pipeline.context->VideoProcessorSetOutputTargetRect(
+            pipeline.processor.get(), TRUE, &outputTargetRect
+        );
+        return true;
     }
 
     bool ResolveOutputSize(
