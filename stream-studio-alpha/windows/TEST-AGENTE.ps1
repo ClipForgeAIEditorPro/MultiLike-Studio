@@ -33,6 +33,20 @@ try {
         throw 'The local agent must use WGC as the default game/window capture backend.'
     }
 
+    Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
+    $stateCases = @(
+        @{ Name = 'dead worker'; ProcessExited = $true; Fresh = $false; Age = 20; Expected = 'failed' },
+        @{ Name = 'fresh media'; ProcessExited = $false; Fresh = $true; Age = 20; Expected = 'active' },
+        @{ Name = 'startup grace'; ProcessExited = $false; Fresh = $false; Age = 7; Expected = 'starting' },
+        @{ Name = 'silent worker'; ProcessExited = $false; Fresh = $false; Age = 9; Expected = 'stalled' }
+    )
+    foreach ($case in $stateCases) {
+        $actual = Get-MultiLikeSourceState -ProcessExited $case.ProcessExited -HasFreshOutput $case.Fresh -StartupAgeSeconds $case.Age
+        if ($actual -ne $case.Expected) {
+            throw ("Source-state policy failed for " + $case.Name + ": expected " + $case.Expected + ", got " + $actual)
+        }
+    }
+
     $agentSource = Get-Content -LiteralPath $agentScript -Raw
     foreach ($requiredText in @(
         'if ($process) {',
