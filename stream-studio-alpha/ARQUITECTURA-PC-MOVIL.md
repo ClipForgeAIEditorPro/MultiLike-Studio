@@ -39,6 +39,32 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 
 Se añadió una primera capa independiente del encoder en Android (BroadcastDestination.kt): modelo de destino, estados normalizados, validación de RTMP/RTMPS, rechazo de IDs/endpoints duplicados y agrupación por salida compatible. El límite inicial es de cuatro destinos simultáneos para evitar aceptar configuraciones sin control. La emisión actual sigue usando un único destino y ya pasa por esta política de validación; todavía no existe fan-out ni conexiones independientes por plataforma. Hay pruebas unitarias para URLs, duplicados, límite de destinos, agrupación de salidas y elegibilidad de reintento. El siguiente paso es adaptar callbacks y sesiones por destino contra la API exacta de RootEncoder 2.8.2, manteniendo el encoder actual como ruta segura hasta que la integración pase CI.
 
+## Evaluación de motores Android y decisión de arquitectura (diciembre de 2026)
+
+Se compararon RootEncoder 2.8.2, StreamPack 3.2.1 y HaishinKit Android 0.20.3 contra los requisitos reales del proyecto: recibir fuentes RTSP de la laptop, componer en OpenGL, mezclar audio, publicar RTMP/RTMPS, compartir una codificación entre destinos equivalentes y crear dos composiciones independientes cuando se necesite horizontal + vertical.
+
+### Decisión
+
+**Mantener RootEncoder como motor de publicación de la primera versión funcional; no migrar el servicio completo todavía.** RootEncoder tiene una comunidad y trayectoria considerablemente mayores, ya está integrado en el compositor actual y ofrece MultiStream para distribuir el mismo flujo codificado a varios clientes. Es la opción de menor riesgo para resolver primero el multistream del mismo Canvas sin duplicar encoders. No significa que sea el mejor motor para todas las funciones futuras ni que MultiStream ya esté integrado.
+
+**Adoptar StreamPack como candidato prioritario para un prototipo aislado de Dual Canvas y pipelines personalizados**, no como reemplazo inmediato. StreamPack 3.2.1 aporta fuentes personalizadas por Surface, procesadores de vídeo reemplazables, pipelines con varias salidas y separación explícita entre salida compartida y encoders independientes. Su DualStreamer produce dos salidas con encoders independientes; su DualEndpoint comparte la codificación para dos endpoints; StreamerPipeline permite construir pipelines con más salidas, advirtiendo que cada encoder adicional consume recursos. Es una arquitectura prometedora para estudiar el Dual Canvas, pero la integración actual usa SceneSurfaceLayer y el compositor GL de RootEncoder: antes de migrar hay que demostrar que las fuentes RTSP, el mezclador PCM, la previsualización y el control de capas se pueden portar sin duplicar decodificadores ni aumentar la latencia.
+
+**No adoptar HaishinKit todavía.** Su API reúne captura, composición y publicación, y anuncia varios destinos, pero SRT, WHIP/WHEP y Vulkan figuran como experimentales en la documentación consultada. No aporta una ventaja probada que justifique sustituir el pipeline ya construido en esta etapa.
+
+### Compatibilidad y coste de migración
+
+El módulo Android del proyecto usa actualmente Android Gradle Plugin 8.7.3, Kotlin 2.2.21, compileSdk 35 y minSdk 26. StreamPack 3.2.1 anuncia actualización a AGP 9+ y sus artefactos publicados declaran Kotlin 2.4.10. Adoptarlo ahora arrastraría una actualización importante del toolchain y de dependencias, además de reescribir la entrada de vídeo personalizada y el compositor. No se debe hacer esa migración en la rama funcional sin una rama de prueba, compilación reproducible y comparación en el Motorola.
+
+### Ruta técnica aprobada
+
+1. Mantener RtmpStream como ruta de un destino hasta que las pruebas de dispositivo estén hechas.
+2. Completar el adaptador de MultiStream de RootEncoder 2.8.2 para varios destinos con la misma resolución, estado y reconexión independientes por destino.
+3. Añadir un prototipo StreamPack aislado, sin reemplazar la aplicación funcional, para medir una segunda composición 9:16 junto a la 16:9 y comparar CPU, memoria, número de instancias MediaCodec, FPS, latencia y temperatura.
+4. Elegir el motor del Dual Canvas solo con resultados de compilación y pruebas físicas. Si StreamPack no reduce errores/coste o no se integra limpiamente, conservar RootEncoder y separar dos pipelines GL/encoder bajo control propio.
+5. No actualizar AGP/Kotlin ni sustituir dependencias en bloque hasta que el prototipo demuestre beneficio y el CI Android esté preparado.
+
+Referencias: RootEncoder y su soporte de protocolos/codificación: https://github.com/pedroSG94/RootEncoder ; StreamPack 3.2.1 y su changelog: https://github.com/ThibaultBee/StreamPack/releases ; documentación de StreamPack sobre pipelines, DualStreamer y DualEndpoint: https://thibaultbee.github.io/StreamPack/advanced/Streamers/ y https://thibaultbee.github.io/StreamPack/use_cases/LiveAndRecordSimultaneously/ ; HaishinKit Android: https://docs.haishinkit.com/kt/latest/index.html .
+
 ## Separación de transporte y control
 
 El canal de control no se mezcla con el audio/video. El protocolo debe incluir:
