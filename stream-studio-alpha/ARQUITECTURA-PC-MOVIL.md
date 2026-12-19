@@ -35,6 +35,10 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 - Las pistas RTSP de micrófono y audio del sistema se decodifican con Media3 a PCM estéreo de 48 kHz y entran a `PcmMixAudioSource`, que mezcla con ganancias independientes. El editor expone controles separados por pista.
 - La escena compuesta se codifica y envía desde Android a **un destino RTMP/RTMPS por sesión**. El servicio conserva estado, permite detener desde la notificación y aplica reintentos de red acotados. Aún no hay fan-out a varios destinos ni Dual Canvas.
 
+## Estado del gestor de destinos
+
+Se añadió una primera capa independiente del encoder en Android (BroadcastDestination.kt): modelo de destino, estados normalizados, validación de RTMP/RTMPS, rechazo de IDs/endpoints duplicados y agrupación por salida compatible. El límite inicial es de cuatro destinos simultáneos para evitar aceptar configuraciones sin control. La emisión actual sigue usando un único destino y ya pasa por esta política de validación; todavía no existe fan-out ni conexiones independientes por plataforma. Hay pruebas unitarias para URLs, duplicados, límite de destinos, agrupación de salidas y elegibilidad de reintento. El siguiente paso es adaptar callbacks y sesiones por destino contra la API exacta de RootEncoder 2.8.2, manteniendo el encoder actual como ruta segura hasta que la integración pase CI.
+
 ## Separación de transporte y control
 
 El canal de control no se mezcla con el audio/video. El protocolo debe incluir:
