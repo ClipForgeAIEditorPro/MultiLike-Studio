@@ -23,6 +23,7 @@ class PcSourcesActivity : Activity() {
     private lateinit var encoderStatus: TextView
     private lateinit var captureBackendStatus: TextView
     private lateinit var processingStatus: TextView
+    private lateinit var captureGuidance: TextView
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var sceneButton: Button
@@ -102,7 +103,7 @@ class PcSourcesActivity : Activity() {
         root.addView(summary)
 
         captureBackendStatus = label(
-            "Captura de ventanas: GDI (modo normal)",
+            "Captura de ventanas: WGC (recomendado)",
             12f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(5), 0, 0) }
@@ -122,6 +123,13 @@ class PcSourcesActivity : Activity() {
         ).apply { setPadding(0, dp(3), 0, dp(8)) }
         root.addView(processingStatus)
 
+        captureGuidance = label(
+            "La ventana del juego puede quedar detrás de otras ventanas. No hace falta maximizarla ni usar pantalla completa; no la minimices.",
+            11f,
+            Color.rgb(170, 177, 190)
+        ).apply { setPadding(0, dp(5), 0, dp(8)) }
+        root.addView(captureGuidance)
+
         val scroll = ScrollView(this)
         sourceList = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -132,7 +140,7 @@ class PcSourcesActivity : Activity() {
         ))
 
         root.addView(label(
-            "Activa las fuentes por separado y pulsa Abrir escena para ver juego y webcam como capas. El mezclador de audio y la salida RTMP de la escena se conectarán al motor final en la siguiente etapa.",
+            "Activa cada fuente por separado. En Abrir escena puedes componer hasta dos vídeos, mezclar el audio y emitir desde el celular a un destino RTMP. La laptop captura y envía las señales.",
             12f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(12), 0, 0) })
@@ -160,12 +168,17 @@ class PcSourcesActivity : Activity() {
                     status.text = "Laptop conectada · control USB activo"
                     val isExperimentalWgc = catalog.windowCaptureBackend == "wgc"
                     captureBackendStatus.text = if (isExperimentalWgc) {
-                        "Captura de ventanas: WGC (experimental)"
+                        "Captura de ventanas/juegos: Windows Graphics Capture (WGC)"
                     } else {
-                        "Captura de ventanas: GDI (modo normal)"
+                        "Captura de ventanas: GDI (legado; compatibilidad limitada)"
+                    }
+                    captureGuidance.text = if (isExperimentalWgc) {
+                        "La ventana puede quedar detrás de otras y no necesita estar maximizada ni a pantalla completa. No la minimices. Algunos juegos reducen o pausan sus FPS al perder el foco; activa su opción de ejecución en segundo plano si existe."
+                    } else {
+                        "El servidor está usando el capturador GDI antiguo. Deténlo y vuelve a iniciar INICIAR-SERVIDOR-LOCAL.cmd sin argumentos para usar WGC."
                     }
                     captureBackendStatus.setTextColor(
-                        if (isExperimentalWgc) Color.rgb(245, 186, 80)
+                        if (isExperimentalWgc) Color.rgb(91, 214, 159)
                         else Color.rgb(145, 154, 170)
                     )
                     encoderStatus.text = if (catalog.videoEncoder.available) {

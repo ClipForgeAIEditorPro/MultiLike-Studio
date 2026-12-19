@@ -56,7 +56,7 @@ internal object PcAgentClient {
         return PcSourceCatalogParser.parse(request("GET", "/v1/sources")).copy(
             videoEncoder = videoEncoder,
             videoProcessing = videoProcessing,
-            windowCaptureBackend = health.optString("windowCaptureBackend", "gdi")
+            windowCaptureBackend = health.optString("windowCaptureBackend", "wgc")
                 .lowercase(java.util.Locale.ROOT)
         )
     }

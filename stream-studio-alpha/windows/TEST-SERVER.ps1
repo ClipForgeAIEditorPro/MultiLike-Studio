@@ -1,6 +1,7 @@
 # Static regression checks for MediaMTX startup, diagnostics and package delivery.
 $ErrorActionPreference = 'Stop'
 $serverScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'server-only.ps1') -Raw
+$launcherScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'INICIAR-SERVIDOR-LOCAL.cmd') -Raw
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mediamtx.yml') -Raw
 $setup = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SETUP.ps1') -Raw
 $workflowPath = Join-Path $PSScriptRoot '..\..\.github\workflows\core-windows.yml'
@@ -49,4 +50,16 @@ if ($setup -notmatch 'Update-PublishedAsset .*studio-core-windows-latest/mediamt
 if ($workflow -notmatch 'stream-studio-alpha/windows/mediamtx\.yml') {
     throw 'The Windows release workflow must publish mediamtx.yml for the installer.'
 }
-Write-Host 'MediaMTX startup configuration, diagnostics and package tests passed.'
+if (-not $launcherScript.Contains('set "WINDOW_CAPTURE_BACKEND=wgc"')) {
+    throw 'The user-facing Windows launcher must select WGC by default.'
+}
+if (-not $launcherScript.Contains('if /I "%~1"=="wgc" goto launch_server')) {
+    throw 'The Windows launcher must accept the explicit WGC mode.'
+}
+if ($launcherScript.Contains('if /I "%~1"=="gdi" goto launch_server')) {
+    throw 'The user-facing launcher must not silently select legacy GDI.'
+}
+if (-not $serverScript.Contains("[ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'wgc'")) {
+    throw 'The local server script must default to WGC.'
+}
+Write-Host 'MediaMTX startup, WGC-by-default launcher, diagnostics and package tests passed.'

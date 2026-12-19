@@ -11,7 +11,7 @@ Para preparar el flujo **laptop → Motorola → plataforma** sin instalar herra
 4. Haz doble clic en `INICIAR-SERVIDOR-LOCAL.cmd` y deja la ventana abierta mientras uses el estudio.
 5. En el Motorola abre **MultiLike Studio → Fuentes de mi laptop → Actualizar fuentes y estados**. Inicia por separado una ventana/juego y las entradas de audio o cámara que vayas a usar; luego abre **Abrir escena**.
 
-**Importante:** MediaMTX se ejecuta únicamente dentro de la laptop y enlazado a `127.0.0.1`; actúa como puente local de medios para el túnel USB. No se configura hosting, nube, servidor externo, puertos del router ni conexión Wi-Fi. La captura GDI es provisional: para la primera prueba usa una ventana o juego en modo ventana/sin bordes, no pantalla completa exclusiva. Antes de introducir una clave RTMP pública, confirma primero que la escena local se ve correctamente.
+**Importante:** MediaMTX se ejecuta únicamente dentro de la laptop y enlazado a `127.0.0.1`; actúa como puente local de medios para el túnel USB. No se configura hosting, nube, servidor externo, puertos del router ni conexión Wi-Fi. La captura de ventanas/juegos usa WGC por defecto: puede seguir una ventana aunque quede detrás de otras y no exige maximizarla ni usar pantalla completa. La ventana debe permanecer abierta y no minimizada. Algunos juegos reducen o pausan sus fotogramas al perder el foco; activa su opción de ejecución en segundo plano si existe. WGC no garantiza captura de juegos en pantalla completa exclusiva. Antes de introducir una clave RTMP pública, confirma primero que la escena local se ve correctamente.
 
 La primera preparación descarga FFmpeg y herramientas de Windows; en ejecuciones posteriores conserva los archivos ya instalados.
 
@@ -33,20 +33,21 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 
 ## Control de fuentes desde el celular (0.10.0-lab)
 
-1. Coloca `ffmpeg.exe` y `mediamtx.exe` en `windows/tools/` o asegúrate de que estén en PATH. El FFmpeg debe incluir DirectShow, GDI grab y `h264_qsv`. Para audio del sistema copia el artefacto `multilike-audio.exe` del workflow Core Windows en la misma carpeta. ADB/platform-tools también debe estar disponible.
+1. Coloca `ffmpeg.exe` y `mediamtx.exe` en `windows/tools/` o asegúrate de que estén en PATH. El FFmpeg debe incluir DirectShow y `h264_qsv`. Para audio del sistema copia el artefacto `multilike-audio.exe` del workflow Core Windows en la misma carpeta. ADB/platform-tools también debe estar disponible.
 2. Instala el APK 0.10.0-lab, conecta el Motorola por USB, activa Depuración USB y autoriza la laptop.
 3. Ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. Se inicia MediaMTX y el agente local; se crean túneles ADB para RTSP/RTMP y el control de fuentes. No se abre ningún puerto del router ni de la red Wi-Fi.
 4. En el teléfono entra en **Fuentes de mi laptop**, pulsa **Actualizar fuentes y estados** y activa por separado el juego/ventana, la webcam, el micrófono o el audio del sistema.
-5. Cada fuente tiene un flujo independiente: ventana/juego y webcam se codifican con Intel Quick Sync H.264; micrófono y WASAPI se convierten a AAC. La captura de ventana usa GDI como ruta provisional y puede no servir para juegos en pantalla completa exclusiva; prueba primero ventana o pantalla sin bordes.
+5. Cada fuente tiene un flujo independiente: ventana/juego y webcam se codifican con Intel Quick Sync H.264; micrófono y WASAPI se convierten a AAC. Para ventanas y juegos se usa WGC: no necesita estar en primer plano ni a pantalla completa, pero no minimices la ventana.
 6. El teléfono muestra el estado y la dirección RTSP de cada flujo. **Esta iteración todavía no reproduce esas señales en un lienzo multicapa ni las transmite como una escena final**: esa es la siguiente parte del motor Android. Detén las fuentes individualmente al terminar. Ctrl+C en Windows cierra el agente, MediaMTX y los túneles USB.
 
 
-## Captura de ventanas GDI o Windows Graphics Capture (experimental)
+## Captura de juegos y ventanas con Windows Graphics Capture (WGC)
 
-- El uso normal no cambia: ejecuta INICIAR-SERVIDOR-LOCAL.cmd y la captura de ventanas utiliza GDI.
-- Para probar WGC, haz doble clic en windows/PREPARAR-WGC.cmd. Buscará la última compilación aprobada y descargará/instalará el helper en windows/tools. Si GitHub no permite descargarlo automáticamente, abrirá la página del artefacto para que puedas bajar el ZIP y extraer el ejecutable en esa carpeta. Después ejecuta windows/INICIAR-SERVIDOR-LOCAL.cmd wgc.
-- WGC captura solo ventanas no minimizadas y es experimental. Al iniciar WGC, Windows prueba si el escalado y el cambio de color pueden ejecutarse mediante Intel Quick Sync VPP; Android mostrará si la optimización de GPU está disponible o si se utiliza el modo compatible. Esta primera ruta no es zero-copy: todavía mueve fotogramas entre la GPU y la memoria del sistema. Cámara, micrófono y audio del sistema siguen utilizando sus capturadores independientes. Para volver al método anterior basta con ejecutar INICIAR-SERVIDOR-LOCAL.cmd gdi o sin argumento.
-- Android mostrará el método activo. Compara una misma ventana/juego en ambos modos: FPS del juego, uso de CPU/GPU (incluye Video Encode), FPS de captura, velocidad, temperatura y retraso. No asumas que WGC consume menos: la implementación actual copia cada imagen D3D11 a memoria CPU antes de Quick Sync y aún debe medirse en el equipo real.
+- El modo normal y recomendado es WGC: ejecuta el lanzador sin argumentos. El lanzador ya no ofrece GDI como modo de usuario para evitar que una prueba de juegos vuelva por error al capturador antiguo.
+- WGC apunta al identificador HWND de la ventana elegida. Puede capturarla aunque otra ventana esté delante; no requiere que sea la ventana activa, maximizada ni pantalla completa. La ventana debe seguir abierta y no minimizada. Si el juego detiene o limita su renderizado al perder el foco, la captura no puede inventar fotogramas nuevos: activa la opción del propio juego para seguir renderizando en segundo plano, cuando exista.
+- WGC no garantiza captura de juegos en pantalla completa exclusiva, porque ese modo puede omitir la composición de escritorio. Para juegos usa primero ventana o pantalla completa sin bordes. La captura de ventanas minimizadas no está soportada por esta ruta.
+- Al iniciar WGC, Windows prueba si el escalado y el cambio de color pueden ejecutarse mediante Intel Quick Sync VPP; Android informa si esa optimización está disponible o si se usa el modo compatible. Esta ruta todavía copia fotogramas D3D11 a memoria CPU antes de Quick Sync: no es zero-copy y su rendimiento debe medirse en el equipo real.
+- GDI permanece dentro del código solo como ruta heredada de diagnóstico; no se recomienda para juegos DirectX ni ventanas cubiertas. Para comprobar rendimiento compara FPS del juego, FPS capturados, velocidad de FFmpeg, temperatura y retraso.
 
 ## Emisión de escena laptop → celular (0.12.0-lab)
 
@@ -58,7 +59,7 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 5. Escribe el servidor RTMP/RTMPS y la clave en campos separados y pulsa **Iniciar directo**. El celular compone las superficies de vídeo mediante OpenGL/RootEncoder y envía esa escena al destino. La clave no se guarda en preferencias ni en el estado de la vista; se limpia del campo al iniciar. La notificación persistente y el botón del editor permiten detener la emisión.
 6. Esta versión emite a **un destino RTMP por sesión**. El codificador prueba 720p30 y baja a 540p30, 480p30 o 360p30 si el dispositivo no prepara el perfil superior. Los errores transitorios de red tienen hasta cinco reintentos; errores de autenticación no se reintentan.
 7. Para una primera prueba usa un destino privado/no listado o el servidor MediaMTX local: servidor `rtmp://127.0.0.1:1935/live`, clave `test`. Verifica la recepción en VLC desde la laptop antes de probar una plataforma pública.
-8. Limitaciones actuales: máximo dos fuentes de vídeo, una sola salida, lienzo horizontal 16:9, sin Dual Canvas ni overlays avanzados. La vista previa del editor y el servicio de emisión pueden abrir decodificadores RTSP separados; el consumo real debe medirse y optimizarse en el Motorola. La captura de ventanas/juegos usa GDI como ruta provisional y puede no capturar juegos en pantalla completa exclusiva.
+8. Limitaciones actuales: máximo dos fuentes de vídeo, una sola salida, lienzo horizontal 16:9, sin Dual Canvas ni overlays avanzados. La vista previa del editor y el servicio de emisión pueden abrir decodificadores RTSP separados; el consumo real debe medirse y optimizarse en el Motorola. La captura WGC no admite ventanas minimizadas y no garantiza juegos en pantalla completa exclusiva; el rendimiento depende también de que el propio juego continúe renderizando al perder el foco.
 
 ## Prueba de extremo a extremo por USB
 

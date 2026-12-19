@@ -30,7 +30,7 @@ internal data class PcSourceCatalog(
     val systemAudioAvailable: Boolean,
     val videoEncoder: PcVideoEncoderStatus = PcVideoEncoderStatusParser.parse(null),
     val videoProcessing: PcVideoProcessingStatus = PcVideoProcessingStatusParser.parse(null),
-    val windowCaptureBackend: String = "gdi"
+    val windowCaptureBackend: String = "wgc"
 )
 
 internal object PcSourceCatalogParser {

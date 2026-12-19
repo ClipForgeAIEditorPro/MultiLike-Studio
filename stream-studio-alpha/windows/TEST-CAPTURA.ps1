@@ -30,4 +30,32 @@ if ($arguments[-1] -ne $rtspUrl) {
     throw 'The capture builder did not preserve the expected RTSP output URL.'
 }
 
-Write-Host 'Capture command module import and invocation tests passed.'
+# WGC is the preferred backend for game/window sources. It must receive raw BGRA
+# frames from the HWND capture helper, not use FFmpeg's foreground-dependent GDI grab.
+$wgcArguments = @(
+    New-MultiLikeWgcCaptureArguments `
+        -Source $source `
+        -RtspUrl $rtspUrl `
+        -InputWidth 1280 `
+        -InputHeight 720 `
+        -Fps 30 `
+        -Height 720 `
+        -VideoBitrateKbps 2500
+)
+foreach ($required in @('-f','rawvideo','-pixel_format','bgra','-video_size','1280x720','-i','pipe:0','h264_qsv',$rtspUrl)) {
+    if ($wgcArguments -notcontains $required) {
+        throw "WGC capture arguments are missing: $required"
+    }
+}
+if ($wgcArguments -contains 'gdigrab' -or $wgcArguments -contains 'hwnd=1234') {
+    throw 'WGC must capture through the native HWND helper, not the legacy GDI grabber.'
+}
+$wgcPipeline = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Raw
+if (-not $wgcPipeline.Contains('--probe --hwnd')) {
+    throw 'WGC must probe the selected HWND before starting its publisher.'
+}
+if (-not $wgcPipeline.Contains('--capture --hwnd')) {
+    throw 'WGC must start the native capture helper for the selected HWND.'
+}
+
+Write-Host 'Capture command module import, GDI legacy and WGC pipeline tests passed.'

@@ -216,10 +216,11 @@ try {
 
     Write-Host 'Servidor local listo.'
     if ($WindowCaptureBackend -eq 'wgc') {
-        Write-Host 'Captura de ventanas: Windows Graphics Capture (experimental).'
-        Write-Host 'Para volver al modo normal ejecuta INICIAR-SERVIDOR-LOCAL.cmd gdi.'
+        Write-Host 'Captura de ventanas/juegos: Windows Graphics Capture (WGC).'
+        Write-Host 'La ventana puede quedar detrás de otras; no necesita estar maximizada ni a pantalla completa.'
+        Write-Host 'No minimices el juego. Si el juego pausa al perder el foco, activa su opción para seguir ejecutándose en segundo plano.'
     } else {
-        Write-Host 'Captura de ventanas: GDI (modo normal).'
+        Write-Warning 'Captura GDI heredada: no se recomienda para juegos DirectX ni ventanas cubiertas.'
     }
     Write-Host 'Control del catálogo: http://127.0.0.1:8766/v1/sources (solo USB ADB).'
     Write-Host 'RTSP: 127.0.0.1:8554 | RTMP: 127.0.0.1:1935'
