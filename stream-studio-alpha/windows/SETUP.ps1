@@ -175,6 +175,7 @@ try {
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/server-only.ps1" (Join-Path $PSScriptRoot 'server-only.ps1') 'Controlador del servidor local' 1024
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/AGENTE-LOCAL.ps1" (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') 'Agente de captura local' 1024
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/INICIAR-SERVIDOR-LOCAL.cmd" (Join-Path $PSScriptRoot 'INICIAR-SERVIDOR-LOCAL.cmd') 'Iniciador del servidor local' 100
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CAPTURA-FUENTE.ps1" (Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1') 'Capturador de fuentes' 3000
     $wgcVersion = & $wgcHelper --version 2>&1 | Select-Object -First 1
     if ($LASTEXITCODE -ne 0) { throw 'El capturador WGC no superó la comprobación de ejecución.' }
 
