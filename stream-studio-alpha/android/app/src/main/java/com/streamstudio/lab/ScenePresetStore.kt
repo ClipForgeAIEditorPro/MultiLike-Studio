@@ -45,7 +45,9 @@ internal object ScenePresetStore {
             microphoneVolumePercent = candidate.microphoneVolumePercent.coerceIn(0, 100),
             systemAudioVolumePercent = candidate.systemAudioVolumePercent.coerceIn(0, 100)
         )
-        validatePreset(normalized)
+        // Validate the stable preset fields first. Canvas source IDs may be
+        // stale when a user replaces a source; they are rebound below.
+        validatePreset(normalized.copy(canvasCompositions = emptyList()))
         val idIndex = existing.indexOfFirst { it.id == normalized.id }
         val nameIndex = existing.indexOfFirst { it.name.equals(normalized.name, ignoreCase = true) }
         require(idIndex < 0 || nameIndex < 0 || idIndex == nameIndex) {
@@ -61,6 +63,7 @@ internal object ScenePresetStore {
         }
         val previous = existing.getOrNull(replaceIndex)
         val safe = completeCanvasCompositions(normalized, previous)
+        validatePreset(safe)
         return existing.toMutableList().apply {
             if (replaceIndex >= 0) this[replaceIndex] = safe.copy(id = this[replaceIndex].id)
             else add(safe)
@@ -229,6 +232,14 @@ internal object ScenePresetStore {
         preset: ScenePreset,
         previous: ScenePreset? = null
     ): ScenePreset {
+        require(
+            preset.canvasCompositions.isEmpty() ||
+                (
+                    preset.canvasCompositions.size == 2 &&
+                        preset.canvasCompositions.map { it.profile }.toSet() == SceneCanvasProfile.entries.toSet()
+                    )
+        ) { "Una escena debe contener un lienzo horizontal y uno vertical." }
+        preset.canvasCompositions.forEach(SceneCanvasCompositionPolicy::clamp)
         val defaults = SceneCanvasCompositionPolicy.defaultCompositions(preset.layers)
             .associateBy { it.profile }
         val incoming = preset.canvasCompositions.associateBy { it.profile }
