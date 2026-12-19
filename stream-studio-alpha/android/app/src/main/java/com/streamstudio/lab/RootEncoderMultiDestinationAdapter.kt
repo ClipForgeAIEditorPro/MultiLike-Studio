@@ -9,10 +9,11 @@ import com.pedro.library.multiple.MultiType
 import com.pedro.library.util.streamclient.RtmpStreamClient
 
 /**
- * Isolated RTMP fan-out adapter for one compatible encoded program output.
+ * Opt-in RTMP fan-out adapter for one compatible encoded program output.
  *
- * Not wired into the production service yet: RootEncoder 2.8.2 labels MultiStream experimental.
- * Validate this adapter on a physical device before replacing the stable single-destination path.
+ * Integrated into SceneBroadcastService for two to four destinations that share one output group.
+ * RootEncoder 2.8.2 labels MultiStream experimental; validate connection lifecycle, independent
+ * failures/retries, stop/restart, and device thermals before treating this path as production-ready.
  */
 internal class RootEncoderMultiDestinationAdapter(
     context: Context,
