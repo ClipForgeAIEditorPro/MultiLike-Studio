@@ -132,6 +132,11 @@ try {
     # Helper nativo WASAPI compilado por el workflow Core Windows.
     $audioHelper = Join-Path $toolsPath 'multilike-audio.exe'
     Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe" $audioHelper 'Capturador de audio del sistema' 1024
+    # WGC is the preferred capture path for DirectX/game windows.
+    $wgcHelper = Join-Path $toolsPath 'multilike-capture-wgc.exe'
+    Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe" $wgcHelper 'Capturador de ventanas y juegos (WGC)' 1024
+    $wgcVersion = & $wgcHelper --version 2>&1 | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0) { throw 'El capturador WGC no superó la comprobación de ejecución.' }
 
     # APK público de la compilación Android aprobada de la rama studio/core-engine.
     $apkPath = Join-Path $downloadsPath 'MultiLike-Studio.apk'
@@ -196,6 +201,7 @@ try {
     Write-Host ("FFmpeg: " + $ffmpegVersion)
     Write-Host ("ADB: " + $adbVersion)
     Write-Host ("MediaMTX: " + (($mtxVersion -split [Environment]::NewLine | Select-Object -First 1)))
+    Write-Host ("Captura de juegos: " + $wgcVersion)
     Write-Host ("APK: " + $apkPath)
     if (-not $qsvOk) { Write-Warning 'Pendiente: corregir Quick Sync antes de validar vídeo en tiempo real.' }
 }
