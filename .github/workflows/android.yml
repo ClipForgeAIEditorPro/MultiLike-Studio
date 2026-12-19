@@ -8,6 +8,9 @@ concurrency:
   group: android-lab-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -61,3 +64,15 @@ jobs:
           name: studio-lab-apk
           path: stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Publish public APK for Windows setup
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: studio-core-android-latest
+          target_commitish: ${{ github.sha }}
+          name: MultiLike Studio Android APK (studio/core-engine)
+          prerelease: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk
+          token: ${{ secrets.GITHUB_TOKEN }}

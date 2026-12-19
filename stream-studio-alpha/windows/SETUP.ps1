@@ -6,18 +6,11 @@ $ProgressPreference = 'SilentlyContinue'
 
 $owner = 'ClipForgeAIEditorPro'
 $repository = 'MultiLike-Studio'
-$branch = 'studio/core-engine'
-$apiBase = "https://api.github.com/repos/$owner/$repository"
+$releaseBase = "https://github.com/$owner/$repository/releases/download"
 $toolsPath = Join-Path $PSScriptRoot 'tools'
 $downloadsPath = Join-Path $PSScriptRoot 'downloads'
 $tempRoot = Join-Path $env:TEMP ("MultiLike-Setup-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $toolsPath,$downloadsPath,$tempRoot -Force | Out-Null
-
-$headers = @{
-    Accept = 'application/vnd.github+json'
-    'User-Agent' = 'MultiLike-Studio-Setup'
-    'X-GitHub-Api-Version' = '2022-11-28'
-}
 
 function Download-File([string]$Url, [string]$Destination, [string]$Label) {
     Write-Host ("Descargando " + $Label + "...")
@@ -27,58 +20,29 @@ function Download-File([string]$Url, [string]$Destination, [string]$Label) {
     }
 }
 
-function Get-LatestSuccessfulRun([string]$WorkflowName) {
-    $uri = "$apiBase/actions/runs?branch=studio%2Fcore-engine&per_page=100"
-    $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
-    $run = @(
-        $response.workflow_runs |
-            Where-Object {
-                $_.name -eq $WorkflowName -and
-                $_.head_branch -eq $branch -and
-                $_.status -eq 'completed' -and
-                $_.conclusion -eq 'success'
-            } |
-            Sort-Object -Property created_at -Descending
-    ) | Select-Object -First 1
-    if (-not $run) {
-        throw ("No se encontró una compilación aprobada de " + $WorkflowName + " en " + $branch + ".")
-    }
-    return $run
-}
-
-function Download-WorkflowArtifact([string]$WorkflowName, [string]$ArtifactName, [string]$TargetExe, [string]$TargetName) {
-    if (Test-Path -LiteralPath $TargetExe) {
-        Write-Host ($TargetName + " ya está instalado; se conserva.")
-        return
+function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
+    if (Test-Path -LiteralPath $Destination) {
+        $existing = Get-Item -LiteralPath $Destination
+        if ($existing.Length -ge $MinimumBytes) {
+            Write-Host ($Label + " ya está descargado; se conserva.")
+            return
+        }
+        Remove-Item -LiteralPath $Destination -Force
     }
 
-    $run = Get-LatestSuccessfulRun -WorkflowName $WorkflowName
-    $artifactsUri = "$apiBase/actions/runs/$($run.id)/artifacts?per_page=100"
-    $artifacts = Invoke-RestMethod -Uri $artifactsUri -Headers $headers -Method Get
-    $artifact = @(
-        $artifacts.artifacts |
-            Where-Object { $_.name -eq $ArtifactName -and -not $_.expired } |
-            Sort-Object -Property created_at -Descending
-    ) | Select-Object -First 1
-
-    if (-not $artifact) {
-        throw ("La compilación #" + $run.run_number + " no contiene el artefacto " + $ArtifactName + " o ya expiró.")
+    $staging = $Destination + '.download'
+    try {
+        Download-File $Url $staging $Label
+        if ((Get-Item -LiteralPath $staging).Length -lt $MinimumBytes) {
+            throw ("La descarga de " + $Label + " no alcanzó el tamaño mínimo esperado.")
+        }
+        Move-Item -LiteralPath $staging -Destination $Destination -Force
     }
-
-    $zipPath = Join-Path $tempRoot ($ArtifactName + '.zip')
-    $extractPath = Join-Path $tempRoot $ArtifactName
-    Download-File "$apiBase/actions/artifacts/$($artifact.id)/zip" $zipPath $TargetName
-    Expand-Archive -LiteralPath $zipPath -DestinationPath $extractPath -Force
-    $found = Get-ChildItem -LiteralPath $extractPath -Filter ([IO.Path]::GetFileName($TargetExe)) -File -Recurse |
-        Select-Object -First 1
-    if (-not $found -or $found.Length -lt 1024) {
-        throw ("El artefacto " + $ArtifactName + " no contiene el archivo esperado.")
+    finally {
+        if (Test-Path -LiteralPath $staging) {
+            Remove-Item -LiteralPath $staging -Force -ErrorAction SilentlyContinue
+        }
     }
-
-    $staging = $TargetExe + '.new'
-    Copy-Item -LiteralPath $found.FullName -Destination $staging -Force
-    Move-Item -LiteralPath $staging -Destination $TargetExe -Force
-    Write-Host ($TargetName + " instalado desde la compilación #" + $run.run_number) -ForegroundColor Green
 }
 
 try {
@@ -132,34 +96,11 @@ try {
 
     # Helper nativo WASAPI compilado por el workflow Core Windows.
     $audioHelper = Join-Path $toolsPath 'multilike-audio.exe'
-    Download-WorkflowArtifact -WorkflowName 'Core Windows' -ArtifactName 'multilike-audio-windows-x64' -TargetExe $audioHelper -TargetName 'Capturador de audio del sistema'
+    Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe" $audioHelper 'Capturador de audio del sistema' 1024
 
-    # APK de la última compilación Android aprobada de la misma rama.
+    # APK público de la compilación Android aprobada de la rama studio/core-engine.
     $apkPath = Join-Path $downloadsPath 'MultiLike-Studio.apk'
-    if (-not (Test-Path -LiteralPath $apkPath)) {
-        $run = Get-LatestSuccessfulRun -WorkflowName 'Android lab APK'
-        $artifactsUri = "$apiBase/actions/runs/$($run.id)/artifacts?per_page=100"
-        $artifacts = Invoke-RestMethod -Uri $artifactsUri -Headers $headers -Method Get
-        $artifact = @(
-            $artifacts.artifacts |
-                Where-Object { $_.name -eq 'studio-lab-apk' -and -not $_.expired } |
-                Sort-Object -Property created_at -Descending
-        ) | Select-Object -First 1
-        if (-not $artifact) { throw 'La compilación Android aprobada no contiene un APK descargable.' }
-        $apkZip = Join-Path $tempRoot 'studio-lab-apk.zip'
-        $apkExtract = Join-Path $tempRoot 'studio-lab-apk'
-        Download-File "$apiBase/actions/artifacts/$($artifact.id)/zip" $apkZip 'APK de MultiLike Studio'
-        Expand-Archive -LiteralPath $apkZip -DestinationPath $apkExtract -Force
-        $apkFound = Get-ChildItem -LiteralPath $apkExtract -Filter 'app-debug.apk' -File -Recurse |
-            Select-Object -First 1
-        if (-not $apkFound -or $apkFound.Length -lt 1000000) {
-            throw 'El artefacto Android no contiene un APK válido.'
-        }
-        Copy-Item -LiteralPath $apkFound.FullName -Destination ($apkPath + '.new') -Force
-        Move-Item -LiteralPath ($apkPath + '.new') -Destination $apkPath -Force
-    } else {
-        Write-Host 'El APK ya está descargado; se conserva.'
-    }
+    Download-PublishedAsset "$releaseBase/studio-core-android-latest/app-debug.apk" $apkPath 'APK de MultiLike Studio' 1000000
 
     # Verifica que los programas realmente arrancan y que FFmpeg incluye la ruta requerida.
     $ffmpegVersion = & $ffmpeg -hide_banner -version 2>&1 | Select-Object -First 1

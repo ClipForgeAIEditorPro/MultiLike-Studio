@@ -6,6 +6,9 @@ on:
       - 'stream-studio-alpha/windows/**'
       - '.github/workflows/core-windows.yml'
   workflow_dispatch:
+permissions:
+  contents: write
+
 jobs:
   native-core:
     runs-on: windows-latest
@@ -60,3 +63,16 @@ jobs:
           name: multilike-capture-wgc-windows-x64
           path: build/wgc/Release/multilike-capture-wgc.exe
           if-no-files-found: error
+      - name: Publish public Windows runtime assets for installer
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: studio-core-windows-latest
+          target_commitish: ${{ github.sha }}
+          name: MultiLike Studio Windows runtime (studio/core-engine)
+          prerelease: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            build/audio/Release/multilike-audio.exe
+            build/wgc/Release/multilike-capture-wgc.exe
+          token: ${{ secrets.GITHUB_TOKEN }}
