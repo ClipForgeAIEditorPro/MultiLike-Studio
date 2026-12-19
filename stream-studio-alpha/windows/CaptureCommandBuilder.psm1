@@ -123,6 +123,8 @@ function New-MultiLikeWgcCaptureArguments {
         [Parameter(Mandatory=$true)][string]$RtspUrl,
         [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$InputWidth,
         [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$InputHeight,
+        [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$OutputWidth,
+        [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$OutputHeight,
         [ValidateRange(10,60)][int]$Fps = 30,
         [ValidateRange(360,1080)][int]$Height = 720,
         [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500,
@@ -138,6 +140,9 @@ function New-MultiLikeWgcCaptureArguments {
     if ($RtspUrl -notmatch '^rtsp://127\.0\.0\.1:8554/src-[0-9a-f]{20}$') {
         throw 'The capture output must use the local RTSP source path.'
     }
+    if ($OutputWidth -gt $InputWidth -or $OutputHeight -gt $InputHeight) {
+        throw 'The WGC pipe dimensions cannot exceed the selected window dimensions.'
+    }
 
     $arguments = New-Object 'System.Collections.Generic.List[string]'
     $arguments.AddRange([string[]]@('-hide_banner','-loglevel','warning'))
@@ -150,7 +155,7 @@ function New-MultiLikeWgcCaptureArguments {
     $arguments.AddRange([string[]]@(
         '-f','rawvideo',
         '-pixel_format','bgra',
-        '-video_size',("$InputWidth" + 'x' + "$InputHeight"),
+        '-video_size',("$OutputWidth" + 'x' + "$OutputHeight"),
         '-framerate',"$Fps",
         '-i','pipe:0'
     ))

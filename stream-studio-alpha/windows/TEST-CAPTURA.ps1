@@ -38,6 +38,8 @@ $wgcArguments = @(
         -RtspUrl $rtspUrl `
         -InputWidth 1280 `
         -InputHeight 720 `
+        -OutputWidth 1280 `
+        -OutputHeight 720 `
         -Fps 30 `
         -Height 720 `
         -VideoBitrateKbps 2500
@@ -61,14 +63,29 @@ $wgcSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wgc-capture\main
 foreach ($required in @(
     'D3D11_QUERY_EVENT',
     'D3D11_MAP_FLAG_DO_NOT_WAIT',
+    'D3D11_ASYNC_GETDATA_DONOTFLUSH',
     'readback_drops=',
     'readbackSlots',
-    'std::find_if'
+    'std::find_if',
+    'TryCreateVideoProcessorPipeline',
+    'VideoProcessorBlt',
+    '--out-width',
+    '--out-height'
 )) {
     if (-not $wgcSource.Contains($required)) {
         throw "WGC asynchronous readback is missing required implementation: $required"
     }
 }
+$scaledWgcArguments = @(
+    New-MultiLikeWgcCaptureArguments -Source $source -RtspUrl $rtspUrl -InputWidth 1920 -InputHeight 1080 -OutputWidth 1280 -OutputHeight 720 -Fps 30 -Height 720 -VideoBitrateKbps 2500
+)
+if ($scaledWgcArguments -notcontains '1280x720') {
+    throw 'The WGC FFmpeg input must match the GPU-scaled raw pipe dimensions.'
+}
+if ($scaledWgcArguments -contains '1920x1080') {
+    throw 'The WGC FFmpeg input must not expect the full-size frame after GPU downscaling.'
+}
+
 Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force -ErrorAction Stop
 $readbackProgress = ConvertFrom-MultiLikeFfmpegProgress -Lines @(
     'frame=60',

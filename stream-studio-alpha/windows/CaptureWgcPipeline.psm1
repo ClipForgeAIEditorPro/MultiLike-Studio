@@ -30,7 +30,7 @@ function Invoke-MultiLikeWgcPublisher {
 
     $probeInfo = New-Object System.Diagnostics.ProcessStartInfo
     $probeInfo.FileName = $HelperPath
-    $probeInfo.Arguments = "--probe --hwnd $windowHandle"
+    $probeInfo.Arguments = "--probe --hwnd $windowHandle --target-height $Height"
     $probeInfo.UseShellExecute = $false
     $probeInfo.CreateNoWindow = $true
     $probeInfo.RedirectStandardOutput = $true
@@ -53,12 +53,20 @@ function Invoke-MultiLikeWgcPublisher {
             if ($probeError) { [Console]::Error.WriteLine($probeError) }
             throw 'Windows no pudo abrir la ventana para captura WGC. Comprueba que siga abierta y no esté minimizada.'
         }
-        $sizeMatch = [regex]::Match($probeOutput, '^(?<width>\d+)\s+(?<height>\d+)$')
-        if (-not $sizeMatch.Success) { throw 'El diagnóstico WGC devolvió un tamaño de ventana no válido.' }
+        $sizeMatch = [regex]::Match(
+            $probeOutput,
+            '^(?<width>\d+)\s+(?<height>\d+)\s+(?<outputWidth>\d+)\s+(?<outputHeight>\d+)$'
+        )
+        if (-not $sizeMatch.Success) { throw 'El diagnóstico WGC devolvió tamaños de entrada/salida no válidos.' }
         $inputWidth = [int]$sizeMatch.Groups['width'].Value
         $inputHeight = [int]$sizeMatch.Groups['height'].Value
-        if ($inputWidth -lt 1 -or $inputHeight -lt 1 -or $inputWidth -gt 8192 -or $inputHeight -gt 8192) {
-            throw 'El tamaño de la ventana no está dentro del rango admitido por WGC.'
+        $outputWidth = [int]$sizeMatch.Groups['outputWidth'].Value
+        $outputHeight = [int]$sizeMatch.Groups['outputHeight'].Value
+        if ($inputWidth -lt 1 -or $inputHeight -lt 1 -or
+            $outputWidth -lt 1 -or $outputHeight -lt 1 -or
+            $inputWidth -gt 8192 -or $inputHeight -gt 8192 -or
+            $outputWidth -gt $inputWidth -or $outputHeight -gt $inputHeight) {
+            throw 'El tamaño de la ventana está fuera del rango admitido por WGC.'
         }
     }
     finally { $probeProcess.Dispose() }
@@ -68,6 +76,8 @@ function Invoke-MultiLikeWgcPublisher {
         RtspUrl = $RtspUrl
         InputWidth = $inputWidth
         InputHeight = $inputHeight
+        OutputWidth = $outputWidth
+        OutputHeight = $outputHeight
         Fps = $Fps
         Height = $Height
         VideoBitrateKbps = $VideoBitrateKbps
@@ -86,7 +96,7 @@ function Invoke-MultiLikeWgcPublisher {
 
     $helperInfo = New-Object System.Diagnostics.ProcessStartInfo
     $helperInfo.FileName = $HelperPath
-    $helperInfo.Arguments = "--capture --hwnd $windowHandle --fps $Fps --width $inputWidth --height $inputHeight"
+    $helperInfo.Arguments = "--capture --hwnd $windowHandle --fps $Fps --width $inputWidth --height $inputHeight --out-width $outputWidth --out-height $outputHeight"
     $helperInfo.UseShellExecute = $false
     $helperInfo.CreateNoWindow = $true
     $helperInfo.RedirectStandardOutput = $true

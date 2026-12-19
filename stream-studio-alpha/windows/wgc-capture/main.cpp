@@ -36,7 +36,7 @@ using namespace Windows::Graphics::DirectX;
 using namespace Windows::Graphics::DirectX::Direct3D11;
 
 namespace {
-    constexpr const wchar_t* kVersion = L"MultiLike WGC capture helper 0.1.0";
+    constexpr const wchar_t* kVersion = L"MultiLike WGC capture helper 0.2.0";
 
     struct Options {
         bool probe = false;
@@ -45,10 +45,22 @@ namespace {
         int fps = 30;
         int width = 0;
         int height = 0;
+        int targetHeight = 720;
+        int outputWidth = 0;
+        int outputHeight = 0;
+    };
+
+    struct VideoProcessorPipeline {
+        com_ptr<ID3D11VideoDevice> device;
+        com_ptr<ID3D11VideoContext> context;
+        com_ptr<ID3D11VideoProcessorEnumerator> enumerator;
+        com_ptr<ID3D11VideoProcessor> processor;
     };
 
     struct ReadbackSlot {
         com_ptr<ID3D11Texture2D> texture;
+        com_ptr<ID3D11Texture2D> processTexture;
+        com_ptr<ID3D11VideoProcessorOutputView> outputView;
         com_ptr<ID3D11Query> completion;
         bool pending = false;
         uint64_t sequence = 0;
@@ -74,9 +86,10 @@ namespace {
         std::wcout
             << L"Usage:\n"
             << L"  multilike-capture-wgc.exe --version\n"
-            << L"  multilike-capture-wgc.exe --probe --hwnd <decimal-hwnd>\n"
+            << L"  multilike-capture-wgc.exe --probe --hwnd <decimal-hwnd> --target-height <pixels>\n"
             << L"  multilike-capture-wgc.exe --capture --hwnd <decimal-hwnd> "
-            << L"--fps <10..60> --width <pixels> --height <pixels>\n"
+            << L"--fps <10..60> --width <pixels> --height <pixels> "
+            << L"--out-width <pixels> --out-height <pixels>\n"
             << L"\n"
             << L"Capture mode writes fixed-size BGRA raw video frames to stdout.\n"
             << L"Diagnostics and errors are written to stderr.\n";
@@ -108,7 +121,9 @@ namespace {
             } else if (key == L"--capture") {
                 options.capture = true;
             } else if ((key == L"--hwnd" || key == L"--fps" ||
-                        key == L"--width" || key == L"--height") && i + 1 < argc) {
+                        key == L"--width" || key == L"--height" ||
+                        key == L"--target-height" || key == L"--out-width" ||
+                        key == L"--out-height") && i + 1 < argc) {
                 const wchar_t* value = argv[++i];
                 unsigned long long parsed = 0;
                 if (!TryParseUnsigned(value, parsed)) {
@@ -123,6 +138,12 @@ namespace {
                     options.width = static_cast<int>(parsed);
                 } else if (key == L"--height") {
                     options.height = static_cast<int>(parsed);
+                } else if (key == L"--target-height") {
+                    options.targetHeight = static_cast<int>(parsed);
+                } else if (key == L"--out-width") {
+                    options.outputWidth = static_cast<int>(parsed);
+                } else if (key == L"--out-height") {
+                    options.outputHeight = static_cast<int>(parsed);
                 }
             } else {
                 std::wcerr << L"Unknown or incomplete option: " << key << L"\n";
@@ -136,10 +157,16 @@ namespace {
             PrintUsage();
             return false;
         }
+        if (options.targetHeight < 360 || options.targetHeight > 1080) {
+            std::wcerr << L"Invalid target output height.\n";
+            return false;
+        }
         if (options.capture &&
             (options.fps < 10 || options.fps > 60 ||
              options.width < 1 || options.width > 8192 ||
-             options.height < 1 || options.height > 8192)) {
+             options.height < 1 || options.height > 8192 ||
+             options.outputWidth < 1 || options.outputWidth > options.width ||
+             options.outputHeight < 1 || options.outputHeight > options.height)) {
             std::wcerr << L"Invalid capture dimensions or FPS.\n";
             return false;
         }
@@ -177,6 +204,91 @@ namespace {
         return device;
     }
 
+    bool TryCreateVideoProcessorPipeline(
+        ID3D11Device* d3dDevice,
+        ID3D11DeviceContext* d3dContext,
+        int inputWidth,
+        int inputHeight,
+        int outputWidth,
+        int outputHeight,
+        int fps,
+        VideoProcessorPipeline& pipeline) {
+        if (outputWidth >= inputWidth && outputHeight >= inputHeight) return false;
+
+        if (FAILED(d3dDevice->QueryInterface(
+                guid_of<ID3D11VideoDevice>(), pipeline.device.put_void())) ||
+            FAILED(d3dContext->QueryInterface(
+                guid_of<ID3D11VideoContext>(), pipeline.context.put_void()))) {
+            return false;
+        }
+
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC contentDesc{};
+        contentDesc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        contentDesc.InputFrameRate.Numerator = static_cast<UINT>(fps);
+        contentDesc.InputFrameRate.Denominator = 1;
+        contentDesc.InputWidth = static_cast<UINT>(inputWidth);
+        contentDesc.InputHeight = static_cast<UINT>(inputHeight);
+        contentDesc.OutputFrameRate.Numerator = static_cast<UINT>(fps);
+        contentDesc.OutputFrameRate.Denominator = 1;
+        contentDesc.OutputWidth = static_cast<UINT>(outputWidth);
+        contentDesc.OutputHeight = static_cast<UINT>(outputHeight);
+        contentDesc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+
+        if (FAILED(pipeline.device->CreateVideoProcessorEnumerator(
+                &contentDesc, pipeline.enumerator.put()))) {
+            return false;
+        }
+
+        UINT inputSupport = 0;
+        UINT outputSupport = 0;
+        if (FAILED(pipeline.enumerator->CheckVideoProcessorFormat(
+                DXGI_FORMAT_B8G8R8A8_UNORM, &inputSupport)) ||
+            FAILED(pipeline.enumerator->CheckVideoProcessorFormat(
+                DXGI_FORMAT_B8G8R8A8_UNORM, &outputSupport))) {
+            return false;
+        }
+        if ((inputSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) == 0 ||
+            (outputSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT) == 0) {
+            return false;
+        }
+
+        return SUCCEEDED(pipeline.device->CreateVideoProcessor(
+            pipeline.enumerator.get(), 0, pipeline.processor.put()
+        ));
+    }
+
+    bool ResolveOutputSize(
+        int inputWidth,
+        int inputHeight,
+        int targetHeight,
+        int fps,
+        ID3D11Device* d3dDevice,
+        ID3D11DeviceContext* d3dContext,
+        int& outputWidth,
+        int& outputHeight) {
+        outputWidth = inputWidth;
+        outputHeight = inputHeight;
+        if (inputHeight <= targetHeight) return false;
+
+        const int candidateHeight = targetHeight & ~1;
+        const int candidateWidth = static_cast<int>(
+            (static_cast<int64_t>(inputWidth) * candidateHeight) / inputHeight
+        ) & ~1;
+        if (candidateWidth < 2 || candidateHeight < 2) return false;
+
+        VideoProcessorPipeline pipeline;
+        if (!TryCreateVideoProcessorPipeline(
+                d3dDevice, d3dContext,
+                inputWidth, inputHeight,
+                candidateWidth, candidateHeight,
+                fps, pipeline)) {
+            return false;
+        }
+        outputWidth = candidateWidth;
+        outputHeight = candidateHeight;
+        return true;
+    }
+
     IDirect3DDevice CreateWinRtD3DDevice(ID3D11Device* device) {
         com_ptr<IDXGIDevice> dxgiDevice;
         check_hresult(device->QueryInterface(guid_of<IDXGIDevice>(), dxgiDevice.put_void()));
@@ -202,8 +314,28 @@ namespace {
             return 21;
         }
 
-        // Machine-readable output for the PowerShell worker.
-        std::wcout << size.Width << L" " << size.Height << std::endl;
+        int outputWidth = size.Width;
+        int outputHeight = size.Height;
+        if (size.Height > options.targetHeight) {
+            try {
+                com_ptr<ID3D11DeviceContext> context;
+                auto device = CreateHardwareD3DDevice(context);
+                if (!ResolveOutputSize(
+                        size.Width, size.Height, options.targetHeight, options.fps,
+                        device.get(), context.get(), outputWidth, outputHeight)) {
+                    std::wcerr << L"GPU scaling is unavailable; using the original window size.\n";
+                }
+            }
+            catch (...) {
+                outputWidth = size.Width;
+                outputHeight = size.Height;
+                std::wcerr << L"GPU scaling probe failed; using the original window size.\n";
+            }
+        }
+
+        // Input dimensions and selected pipe dimensions are both machine-readable.
+        std::wcout << size.Width << L" " << size.Height << L" "
+            << outputWidth << L" " << outputHeight << std::endl;
         return 0;
     }
 
@@ -225,13 +357,24 @@ namespace {
             return 23;
         }
 
+        const bool useGpuScale =
+            options.outputWidth != options.width || options.outputHeight != options.height;
         com_ptr<ID3D11DeviceContext> context;
         auto d3dDevice = CreateHardwareD3DDevice(context);
         auto winRtDevice = CreateWinRtD3DDevice(d3dDevice.get());
+        VideoProcessorPipeline videoProcessor;
+        if (useGpuScale && !TryCreateVideoProcessorPipeline(
+                d3dDevice.get(), context.get(),
+                options.width, options.height,
+                options.outputWidth, options.outputHeight,
+                options.fps, videoProcessor)) {
+            std::wcerr << L"The GPU scaling capability changed after the probe. Restart the source.\n";
+            return 33;
+        }
 
         D3D11_TEXTURE2D_DESC stagingDesc{};
-        stagingDesc.Width = static_cast<UINT>(options.width);
-        stagingDesc.Height = static_cast<UINT>(options.height);
+        stagingDesc.Width = static_cast<UINT>(options.outputWidth);
+        stagingDesc.Height = static_cast<UINT>(options.outputHeight);
         stagingDesc.MipLevels = 1;
         stagingDesc.ArraySize = 1;
         stagingDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -250,6 +393,25 @@ namespace {
             check_hresult(d3dDevice->CreateTexture2D(
                 &stagingDesc, nullptr, slot.texture.put()
             ));
+            if (useGpuScale) {
+                D3D11_TEXTURE2D_DESC processDesc = stagingDesc;
+                processDesc.Usage = D3D11_USAGE_DEFAULT;
+                processDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                processDesc.CPUAccessFlags = 0;
+                check_hresult(d3dDevice->CreateTexture2D(
+                    &processDesc, nullptr, slot.processTexture.put()
+                ));
+
+                D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outputViewDesc{};
+                outputViewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+                outputViewDesc.Texture2D.MipSlice = 0;
+                check_hresult(videoProcessor.device->CreateVideoProcessorOutputView(
+                    slot.processTexture.get(),
+                    videoProcessor.enumerator.get(),
+                    &outputViewDesc,
+                    slot.outputView.put()
+                ));
+            }
             check_hresult(d3dDevice->CreateQuery(
                 &completionQueryDesc, slot.completion.put()
             ));
@@ -265,8 +427,8 @@ namespace {
         session.IsCursorCaptureEnabled(true);
 
         const size_t frameBytes =
-            static_cast<size_t>(options.width) *
-            static_cast<size_t>(options.height) * 4U;
+            static_cast<size_t>(options.outputWidth) *
+            static_cast<size_t>(options.outputHeight) * 4U;
         std::vector<uint8_t> latestFrame(frameBytes, 0);
         std::vector<uint8_t> outputFrame(frameBytes, 0);
         std::mutex d3dContextMutex;
@@ -314,9 +476,9 @@ namespace {
 
                     D3D11_TEXTURE2D_DESC sourceDesc{};
                     source->GetDesc(&sourceDesc);
-                    if (sourceDesc.Width != stagingDesc.Width ||
-                        sourceDesc.Height != stagingDesc.Height ||
-                        sourceDesc.Format != stagingDesc.Format) {
+                    if (sourceDesc.Width != static_cast<UINT>(options.width) ||
+                        sourceDesc.Height != static_cast<UINT>(options.height) ||
+                        sourceDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
                         captureError.store(25);
                         SetEvent(g_stopEvent);
                         return;
@@ -336,7 +498,36 @@ namespace {
                             return;
                         }
 
-                        context->CopyResource(freeSlot->texture.get(), source.get());
+                        if (useGpuScale) {
+                            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDesc{};
+                            inputViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                            inputViewDesc.Texture2D.MipSlice = 0;
+                            inputViewDesc.Texture2D.ArraySlice = 0;
+                            com_ptr<ID3D11VideoProcessorInputView> inputView;
+                            check_hresult(videoProcessor.device->CreateVideoProcessorInputView(
+                                source.get(),
+                                videoProcessor.enumerator.get(),
+                                &inputViewDesc,
+                                inputView.put()
+                            ));
+
+                            D3D11_VIDEO_PROCESSOR_STREAM stream{};
+                            stream.Enable = TRUE;
+                            stream.pInputSurface = inputView.get();
+                            check_hresult(videoProcessor.context->VideoProcessorBlt(
+                                videoProcessor.processor.get(),
+                                freeSlot->outputView.get(),
+                                static_cast<UINT>(nextFrameSequence),
+                                1,
+                                &stream
+                            ));
+                            context->CopyResource(
+                                freeSlot->texture.get(),
+                                freeSlot->processTexture.get()
+                            );
+                        } else {
+                            context->CopyResource(freeSlot->texture.get(), source.get());
+                        }
                         context->End(freeSlot->completion.get());
                         freeSlot->sequence = nextFrameSequence++;
                         freeSlot->pending = true;
@@ -391,7 +582,7 @@ namespace {
                             slot.completion.get(),
                             &completed,
                             sizeof(completed),
-                            0
+                            D3D11_ASYNC_GETDATA_DONOTFLUSH
                         );
                         if (FAILED(queryResult)) {
                             captureError.store(29);
@@ -419,8 +610,8 @@ namespace {
                             {
                                 std::lock_guard<std::mutex> frameLock(frameMutex);
                                 auto* sourceBytes = static_cast<const uint8_t*>(mapped.pData);
-                                const size_t rowBytes = static_cast<size_t>(options.width) * 4U;
-                                for (int row = 0; row < options.height; ++row) {
+                                const size_t rowBytes = static_cast<size_t>(options.outputWidth) * 4U;
+                                for (int row = 0; row < options.outputHeight; ++row) {
                                     std::memcpy(
                                         latestFrame.data() + static_cast<size_t>(row) * rowBytes,
                                         sourceBytes + static_cast<size_t>(row) * mapped.RowPitch,
