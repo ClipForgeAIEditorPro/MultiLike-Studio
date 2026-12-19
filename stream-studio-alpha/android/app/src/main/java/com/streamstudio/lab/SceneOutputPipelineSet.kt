@@ -293,7 +293,17 @@ internal class SceneOutputPipelineSet(
             val inputs = videosByProfile[runtime.group.profile].orEmpty().map { input ->
                 runtime.inputMetricsBySource[input.sourceId]?.snapshot(input.displayName)
                     ?: SceneInputPerformanceSample(
-                        input.displayName, null, 0, 0, 0L, null, null, null, 0, null
+                        displayName = input.displayName,
+                        decoderName = null,
+                        width = 0,
+                        height = 0,
+                        droppedFrames = 0L,
+                        droppedFramesLastWindow = 0L,
+                        decoderInitMs = null,
+                        firstFrameMs = null,
+                        averageProcessingOffsetMs = null,
+                        codecErrors = 0,
+                        lastPlayerError = null
                     )
             }
             SceneCanvasPerformanceSample(
