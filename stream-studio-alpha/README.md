@@ -1,6 +1,6 @@
-# MultiLike Studio — laboratorio 0.10
+# MultiLike Studio — laboratorio 0.11
 
-El flujo principal del producto es **Laptop → Celular → Plataforma**: Windows aporta por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; Android actúa como director, compone la escena y genera la emisión final. La cámara del teléfono queda como modo opcional, no como requisito. El laboratorio 0.10 ya enumera fuentes Windows, permite iniciar/detener capturas individuales desde Android y publica cada fuente por una ruta RTSP independiente a través de USB ADB. Todavía no incluye previsualización multicapa ni compositor final en Android; el modo RTMP desde cámara/pantalla del teléfono sigue siendo autónomo y secundario. El emisor Android 0.8 selecciona automáticamente el primer perfil que prepara (720p30 → 540p30 → 480p30 → 360p30), con reconexión RTMP acotada a cinco intentos. En Android 10+ el modo de pantalla intenta mezclar micrófono y audio interno de aplicaciones que permitan AudioPlaybackCapture. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
+El flujo principal del producto es **Laptop → Celular → Plataforma**: Windows aporta por separado el juego/ventana, la webcam, el micrófono y el audio del sistema; Android actúa como director, compone la escena y genera la emisión final. La cámara del teléfono queda como modo opcional, no como requisito. El laboratorio 0.11 ya enumera fuentes Windows, permite iniciar/detener capturas individuales desde Android y previsualiza hasta dos señales de vídeo RTSP en un lienzo: juego/ventana de fondo y webcam flotante. Puedes arrastrar capas, cambiar tamaño con dos dedos y guardar su posición. Esta vista todavía no es la señal final RTMP: mezcla de audio, compositor conectado al encoder y salida pública de esa escena siguen en construcción. El modo RTMP desde cámara/pantalla del teléfono es autónomo y secundario. El emisor Android 0.8 selecciona automáticamente el primer perfil que prepara (720p30 → 540p30 → 480p30 → 360p30), con reconexión RTMP acotada a cinco intentos. En Android 10+ el modo de pantalla intenta mezclar micrófono y audio interno de aplicaciones que permitan AudioPlaybackCapture. No utiliza ZYNK, mapeo de teclado ni inyección en juegos.
 
 ## Flujo de producto objetivo
 
@@ -24,6 +24,16 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 4. En el teléfono entra en **Fuentes de mi laptop**, pulsa **Actualizar fuentes y estados** y activa por separado el juego/ventana, la webcam, el micrófono o el audio del sistema.
 5. Cada fuente tiene un flujo independiente: ventana/juego y webcam se codifican con Intel Quick Sync H.264; micrófono y WASAPI se convierten a AAC. La captura de ventana usa GDI como ruta provisional y puede no servir para juegos en pantalla completa exclusiva; prueba primero ventana o pantalla sin bordes.
 6. El teléfono muestra el estado y la dirección RTSP de cada flujo. **Esta iteración todavía no reproduce esas señales en un lienzo multicapa ni las transmite como una escena final**: esa es la siguiente parte del motor Android. Detén las fuentes individualmente al terminar. Ctrl+C en Windows cierra el agente, MediaMTX y los túneles USB.
+
+
+## Editor de escena en Android (0.11.0-lab)
+
+1. Arranca el agente/MediaMTX desde Windows con \`windows/INICIAR-SERVIDOR-LOCAL.cmd\` y activa en **Fuentes de mi laptop** la ventana/juego y la webcam.
+2. Pulsa **Abrir escena**. El teléfono pide los streams RTSP individuales por USB y muestra como máximo dos capas de vídeo al mismo tiempo para limitar la carga de decodificación.
+3. La ventana/juego se coloca como fondo y la cámara como PiP. Arrastra cada capa para cambiar su posición; usa dos dedos para cambiar su tamaño; toca una capa para traerla al frente. La posición, tamaño y orden se guardan localmente en el teléfono.
+4. El panel inferior muestra micrófono y audio del sistema cuando están activos. En esta versión se detectan y publican por separado, pero todavía no se mezclan ni se envían a la salida final.
+5. La conexión de vista previa usa RTSP sobre TCP, apta para el túnel USB ADB. El estado de cada reproductor indica si Media3 recibió la señal o si falló la conexión.
+6. No inicies todavía un directo público esperando que el lienzo sea el programa RTMP: esta etapa es previsualización/composición local. La integración del compositor con el codificador final y el mezclador de audio es la siguiente fase.
 
 ## Prueba de extremo a extremo por USB
 
