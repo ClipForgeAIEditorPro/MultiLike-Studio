@@ -4,6 +4,22 @@ Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 
 $id = 'src-0123456789abcdefabcd'
 $path = New-MultiLikeSourceStreamPath -SourceId $id
+
+$performance = Resolve-MultiLikeCaptureProfile -Profile 'performance'
+$balanced = Resolve-MultiLikeCaptureProfile -Profile 'balanced'
+$quality = Resolve-MultiLikeCaptureProfile -Profile 'quality'
+if ($performance.height -ne 540 -or $performance.fps -ne 30 -or $performance.videoBitrateKbps -ne 1500) {
+    throw 'Performance profile values changed unexpectedly.'
+}
+if ($balanced.height -ne 720 -or $balanced.fps -ne 30 -or $balanced.videoBitrateKbps -ne 2500) {
+    throw 'Balanced profile values changed unexpectedly.'
+}
+if ($quality.height -ne 1080 -or $quality.fps -ne 30 -or $quality.videoBitrateKbps -ne 4500) {
+    throw 'Quality profile values changed unexpectedly.'
+}
+$invalidProfile = $false
+try { Resolve-MultiLikeCaptureProfile -Profile 'ultra' | Out-Null } catch { $invalidProfile = $true }
+if (-not $invalidProfile) { throw 'Unknown capture profiles must be rejected.' }
 if ($path -ne $id) { throw 'Source RTSP path is not stable.' }
 
 $window = [pscustomobject]@{ kind='window'; displayName='Game Window - Test' }
@@ -12,6 +28,12 @@ if ($windowArgs -notcontains 'gdigrab' -or $windowArgs -notcontains 'title=Game 
     throw 'Window capture arguments are incomplete.'
 }
 if ($windowArgs -notcontains 'h264_qsv') { throw 'Video sources must use the hardware encoder.' }
+
+$qualityArgs = @(New-MultiLikeCaptureArguments -Source $window -RtspUrl "rtsp://127.0.0.1:8554/$path" -Fps $quality.fps -Height $quality.height -VideoBitrateKbps $quality.videoBitrateKbps)
+if ($qualityArgs -notcontains 'scale=-2:1080:flags=fast_bilinear,format=nv12' -or $qualityArgs -notcontains '4500k') {
+    throw 'The selected quality profile was not applied to the video publisher.'
+}
+if ($qualityArgs -notcontains 'h264_qsv') { throw 'Quality profile must keep hardware encoding.' }
 
 $camera = [pscustomobject]@{ kind='camera'; deviceName='USB Webcam (HD)' }
 $cameraArgs = @(New-MultiLikeCaptureArguments -Source $camera -RtspUrl "rtsp://127.0.0.1:8554/$path")

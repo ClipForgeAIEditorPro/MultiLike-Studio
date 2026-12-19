@@ -10,6 +10,26 @@ function New-MultiLikeSourceStreamPath {
     return $SourceId
 }
 
+function Resolve-MultiLikeCaptureProfile {
+    [CmdletBinding()]
+    param([string]$Profile = 'balanced')
+
+    switch ($Profile.ToLowerInvariant()) {
+        'performance' {
+            return [pscustomobject]@{ id='performance'; fps=30; height=540; videoBitrateKbps=1500 }
+        }
+        'balanced' {
+            return [pscustomobject]@{ id='balanced'; fps=30; height=720; videoBitrateKbps=2500 }
+        }
+        'quality' {
+            return [pscustomobject]@{ id='quality'; fps=30; height=1080; videoBitrateKbps=4500 }
+        }
+        default {
+            throw 'Unsupported video capture profile.'
+        }
+    }
+}
+
 function New-MultiLikeCaptureArguments {
     [CmdletBinding()]
     param(
@@ -69,4 +89,4 @@ function New-MultiLikeCaptureArguments {
     return $arguments.ToArray()
 }
 
-Export-ModuleMember -Function New-MultiLikeSourceStreamPath, New-MultiLikeCaptureArguments
+Export-ModuleMember -Function New-MultiLikeSourceStreamPath, Resolve-MultiLikeCaptureProfile, New-MultiLikeCaptureArguments

@@ -1,6 +1,7 @@
 # PowerShell 5.1. Loopback-only source control API; phone reaches it through ADB reverse USB.
 param([ValidateRange(1024,65535)][int]$Port = 8766)
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 $activeStreams = @{}
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 
@@ -98,7 +99,7 @@ function Stop-SourceWorkerProcess([System.Diagnostics.Process]$Process) {
     }
 }
 
-function Start-SourceProcess([string]$SourceId) {
+function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balanced') {
     if ($SourceId -notmatch '^src-[0-9a-f]{20}$') {
         return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_source_id' } }
     }
@@ -118,6 +119,18 @@ function Start-SourceProcess([string]$SourceId) {
         return @{ Status = 404; Reason = 'Not Found'; Body = @{ ok = $false; error = 'source_not_found' } }
     }
 
+    if ([string]$source.mediaType -eq 'video') {
+        try {
+            $profile = Resolve-MultiLikeCaptureProfile -Profile $CaptureProfile
+        }
+        catch {
+            return @{ Status = 400; Reason = 'Bad Request'; Body = @{ ok = $false; error = 'invalid_capture_profile' } }
+        }
+    }
+    else {
+        $profile = [pscustomobject]@{ id='audio'; fps=30; height=720; videoBitrateKbps=2500 }
+    }
+
     $workerScript = Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1'
     $powershell = Join-Path $PSHOME 'powershell.exe'
     $logs = Join-Path $PSScriptRoot 'logs'
@@ -125,7 +138,7 @@ function Start-SourceProcess([string]$SourceId) {
     $stdout = Join-Path $logs ("source-" + $SourceId + ".out.log")
     $stderr = Join-Path $logs ("source-" + $SourceId + ".err.log")
     $quote = [char]34
-    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId"
+    $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($profile.fps) -Height $($profile.height) -VideoBitrateKbps $($profile.videoBitrateKbps)"
 
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -140,11 +153,15 @@ function Start-SourceProcess([string]$SourceId) {
             SourceId = $SourceId
             Kind = [string]$source.kind
             DisplayName = [string]$source.displayName
+            CaptureProfile = [string]$profile.id
+            CaptureFps = [int]$profile.fps
+            CaptureHeight = [int]$profile.height
+            CaptureVideoBitrateKbps = [int]$profile.videoBitrateKbps
             Process = $process
             StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
         }
-        return @{ Status = 202; Reason = 'Accepted'; Body = @{ ok = $true; sourceId = $SourceId; state = 'starting'; streamUrl = $activeStreams[$SourceId].StreamUrl } }
+        return @{ Status = 202; Reason = 'Accepted'; Body = @{ ok = $true; sourceId = $SourceId; state = 'starting'; streamUrl = $activeStreams[$SourceId].StreamUrl; captureProfile = $activeStreams[$SourceId].CaptureProfile } }
     }
     catch {
         return @{ Status = 500; Reason = 'Internal Server Error'; Body = @{ ok = $false; error = 'capture_start_failed' } }
@@ -177,6 +194,10 @@ function Get-ActiveStreams {
             sourceId = $entry.SourceId
             kind = $entry.Kind
             displayName = $entry.DisplayName
+            captureProfile = $entry.CaptureProfile
+            captureFps = $entry.CaptureFps
+            captureHeight = $entry.CaptureHeight
+            captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
             state = $state
             processId = $entry.Process.Id
             exitCode = $exitCode
@@ -225,7 +246,8 @@ try {
                     $payload = $request.Body | ConvertFrom-Json -ErrorAction Stop
                     $sourceId = [string]$payload.sourceId
                     if ($request.Path -eq '/v1/source/start') {
-                        $result = Start-SourceProcess -SourceId $sourceId
+                        $captureProfile = if ($null -ne $payload.captureProfile) { [string]$payload.captureProfile } else { 'balanced' }
+                        $result = Start-SourceProcess -SourceId $sourceId -CaptureProfile $captureProfile
                     }
                     else {
                         $result = Stop-SourceProcess -SourceId $sourceId
