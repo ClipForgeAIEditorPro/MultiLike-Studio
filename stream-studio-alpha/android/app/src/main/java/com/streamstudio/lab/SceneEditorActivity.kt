@@ -505,7 +505,7 @@ class SceneEditorActivity : Activity() {
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(4), 0, 0) })
 
-        rootScroll.addView(root, ScrollView.LayoutParams(
+        rootScroll.addView(root, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         setContentView(rootScroll)

@@ -108,6 +108,24 @@ class SceneLayoutHistoryTest {
     }
 
     @Test
+    fun cropChangesAreUndoableAndRedoable() {
+        val history = SceneLayoutHistory()
+        val cropped = original.toMutableMap().apply {
+            put(
+                "camera",
+                getValue("camera").copy(
+                    crop = SceneCropState(zoom = 2.4f, panX = 0.35f, panY = -0.6f)
+                )
+            )
+        }
+
+        history.record(original, cropped)
+
+        assertEquals(original, history.undo(cropped))
+        assertEquals(cropped, history.redo(original))
+    }
+
+    @Test
     fun boundsUndoHistory() {
         val history = SceneLayoutHistory(maxEntries = 2)
         val second = mapOf("game" to SceneLayerLayout(0.1f, 0f, 1f, 0))
