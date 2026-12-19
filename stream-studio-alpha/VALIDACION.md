@@ -103,3 +103,14 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - GitHub Actions Android validation: ejecución [50533024205](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50533024205), commit `0a23630794b94c96e94826b56af4a637d092868f`: `:app:testDebugUnitTest` y `:app:assembleDebug` finalizaron correctamente; registro `BUILD SUCCESSFUL in 1m 19s` (37 tareas ejecutadas). El workflow ejecuta compilación interna y pruebas, pero no sube artefactos; la lista de artefactos de esta ejecución está vacía.
 - R8 mostró avisos no bloqueantes al leer metadatos Kotlin durante `minifyDebugWithR8`; no impidieron compilar, probar ni empaquetar el build de CI. Revisar antes de establecer el empaquetado Release definitivo.
 - **Pendiente de aceptación física:** probar en el Motorola Edge 50 Fusion el guardado/carga/actualización/eliminación, persistencia tras cerrar/reabrir, vínculo de fuente tras reiniciar Windows, deshacer/rehacer la carga y cambios de encuadre/volumen durante una emisión. No se ha probado en el teléfono ni se ha entregado APK.
+
+
+## Dual Canvas — contrato de formatos y enrutamiento (commit baf1db3b45738c10c9de94f7c86af5f215839234)
+- Añadido `SceneCanvasProfile`: horizontal 16:9 (1280×720) y vertical 9:16 (720×1280).
+- Los destinos RTMP/RTMPS declaran su formato; la política los agrupa por lienzo y exige un grupo de codificación coherente para cada formato.
+- Añadidos perfiles H.264 verticales con fallback de resolución/bitrate y pruebas para dimensiones pares, orden de calidad y retrocompatibilidad horizontal.
+- El servicio actual conserva el único compositor horizontal y rechaza formatos verticales o mezclados antes de inicializar el encoder. Esto evita emitir un canvas equivocado; **todavía no implementa dos salidas en directo**.
+- GitHub Actions Android validation: ejecución [50535034396](https://github.com/ClipForgeAIEditorPro/MultiLike-Studio/actions/runs/50535034396), commit `baf1db3b45738c10c9de94f7c86af5f215839234`: `:app:testDebugUnitTest` y `:app:assembleDebug` completados; registro `BUILD SUCCESSFUL in 1m 37s` (37 tareas ejecutadas). Job `unit-tests-and-build` aprobado.
+- R8 emitió avisos no bloqueantes de metadatos Kotlin; siguen pendientes de evaluación antes de fijar la herramienta de ofuscación para Release.
+- No se publicó artefacto APK en esta ejecución. No se instaló ni probó en el Motorola Edge 50 Fusion.
+- Pendiente para Dual Canvas real: dos compositores GL, dos encoders, fan-out PCM con timestamps comunes, transformación independiente por lienzo, preview/editor de ambos formatos y medición térmica/FPS.
