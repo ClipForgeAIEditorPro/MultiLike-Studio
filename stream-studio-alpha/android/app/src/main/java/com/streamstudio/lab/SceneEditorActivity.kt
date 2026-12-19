@@ -109,6 +109,7 @@ class SceneEditorActivity : Activity() {
         }
     }
     private var loading = false
+    private var activityStarted = false
     private var unsupportedVideoCount = 0
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
 
@@ -292,15 +293,25 @@ class SceneEditorActivity : Activity() {
             try {
                 val streams = PcAgentClient.fetchStreams()
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
                     loading = false
+                    if (!ScenePreviewLifecyclePolicy.shouldRenderScene(
+                            activityStarted = activityStarted,
+                            isFinishing = isFinishing,
+                            isDestroyed = isDestroyed
+                        )
+                    ) return@runOnUiThread
                     refreshButton.isEnabled = true
                     buildScene(streams)
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
                     loading = false
+                    if (!ScenePreviewLifecyclePolicy.shouldRenderScene(
+                            activityStarted = activityStarted,
+                            isFinishing = isFinishing,
+                            isDestroyed = isDestroyed
+                        )
+                    ) return@runOnUiThread
                     refreshButton.isEnabled = true
                     releaseLayers()
                     status.text = error.message ?: "No se pudo consultar la laptop."
@@ -725,6 +736,7 @@ class SceneEditorActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        activityStarted = true
         val filter = IntentFilter(SceneBroadcastService.ACTION_STATUS)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(broadcastStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -733,9 +745,19 @@ class SceneEditorActivity : Activity() {
             registerReceiver(broadcastStatusReceiver, filter)
         }
         statusReceiverRegistered = true
+        // Re-query active sources whenever the editor becomes visible again.
+        // This recreates preview players only while their UI is actually visible.
+        refreshScene()
     }
 
     override fun onStop() {
+        activityStarted = false
+        if (layers.isNotEmpty()) {
+            persistLayouts()
+            // The broadcast service owns its own players and keeps the live stream running.
+            // Releasing these preview players avoids decoding the same RTSP feeds off-screen.
+            releaseLayers()
+        }
         if (statusReceiverRegistered) {
             unregisterReceiver(broadcastStatusReceiver)
             statusReceiverRegistered = false
@@ -745,6 +767,7 @@ class SceneEditorActivity : Activity() {
 
     override fun onDestroy() {
         screenActive = false
+        activityStarted = false
         releaseLayers()
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
         serviceStatusHandler.removeCallbacks(captureHealthPoll)
