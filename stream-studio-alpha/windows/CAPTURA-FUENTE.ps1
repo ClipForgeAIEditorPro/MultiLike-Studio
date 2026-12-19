@@ -1,0 +1,92 @@
+# PowerShell 5.1. One independent source publisher per worker process.
+param(
+    [Parameter(Mandatory=$true)][ValidatePattern('^src-[0-9a-f]{20}$')][string]$SourceId,
+    [ValidateRange(10,60)][int]$Fps = 30,
+    [ValidateRange(360,1080)][int]$Height = 720,
+    [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+)
+$ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
+
+function Find-LocalTool([string]$Name) {
+    $local = Join-Path $PSScriptRoot "tools\$Name.exe"
+    if (Test-Path $local) { return $local }
+    $command = Get-Command "$Name.exe" -ErrorAction SilentlyContinue
+    if ($command) { return $command.Source }
+    throw "Missing $Name.exe."
+}
+
+function ConvertTo-WindowsArgument([string]$Value) {
+    if ($Value -notmatch '[\s"]') { return $Value }
+    $escaped = $Value.Replace('\','\\').Replace('"','\"')
+    return '"' + $escaped + '"'
+}
+
+$ffmpeg = Find-LocalTool 'ffmpeg'
+$catalogText = (& (Join-Path $PSScriptRoot 'FUENTES.ps1') | Out-String).Trim()
+$catalog = $catalogText | ConvertFrom-Json -ErrorAction Stop
+$source = @($catalog.sources | Where-Object { $_.id -eq $SourceId }) | Select-Object -First 1
+if (-not $source) { throw 'The source is no longer available. Refresh the catalog.' }
+
+$rtspUrl = 'rtsp://127.0.0.1:8554/' + (New-MultiLikeSourceStreamPath -SourceId $SourceId)
+$ffmpegArguments = @(New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
+
+if ($source.kind -ne 'system_audio') {
+    Write-Output ("Publishing " + $source.kind + " to " + $rtspUrl)
+    & $ffmpeg @ffmpegArguments
+    exit $LASTEXITCODE
+}
+
+$loopback = Find-LocalTool 'multilike-audio'
+$ffmpegInfo = New-Object System.Diagnostics.ProcessStartInfo
+$ffmpegInfo.FileName = $ffmpeg
+$ffmpegInfo.Arguments = (($ffmpegArguments | ForEach-Object { ConvertTo-WindowsArgument ([string]$_) }) -join ' ')
+$ffmpegInfo.UseShellExecute = $false
+$ffmpegInfo.RedirectStandardInput = $true
+$ffmpegInfo.CreateNoWindow = $true
+
+$audioInfo = New-Object System.Diagnostics.ProcessStartInfo
+$audioInfo.FileName = $loopback
+$audioInfo.UseShellExecute = $false
+$audioInfo.RedirectStandardOutput = $true
+$audioInfo.CreateNoWindow = $true
+
+$ffmpegProcess = $null
+$audioProcess = $null
+$copyTask = $null
+try {
+    $ffmpegProcess = New-Object System.Diagnostics.Process
+    $ffmpegProcess.StartInfo = $ffmpegInfo
+    if (-not $ffmpegProcess.Start()) { throw 'FFmpeg did not start.' }
+
+    $audioProcess = New-Object System.Diagnostics.Process
+    $audioProcess.StartInfo = $audioInfo
+    if (-not $audioProcess.Start()) { throw 'The WASAPI loopback helper did not start.' }
+
+    $copyTask = $audioProcess.StandardOutput.BaseStream.CopyToAsync($ffmpegProcess.StandardInput.BaseStream)
+    while (-not $ffmpegProcess.HasExited) {
+        if ($audioProcess.HasExited) {
+            if ($audioProcess.ExitCode -ne 0) {
+                throw "WASAPI helper exited with code $($audioProcess.ExitCode)."
+            }
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    }
+
+    if ($ffmpegProcess.HasExited) {
+        exit $ffmpegProcess.ExitCode
+    }
+    try { $ffmpegProcess.StandardInput.Close() } catch { }
+    $ffmpegProcess.WaitForExit()
+    exit $ffmpegProcess.ExitCode
+}
+finally {
+    if ($audioProcess -and -not $audioProcess.HasExited) {
+        try { $audioProcess.Kill() } catch { }
+    }
+    if ($ffmpegProcess -and -not $ffmpegProcess.HasExited) {
+        try { $ffmpegProcess.StandardInput.Close() } catch { }
+        try { $ffmpegProcess.Kill() } catch { }
+    }
+}
