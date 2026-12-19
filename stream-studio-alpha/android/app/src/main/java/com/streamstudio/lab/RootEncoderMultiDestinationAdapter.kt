@@ -113,18 +113,20 @@ internal class RootEncoderMultiDestinationAdapter(
 
     fun stopDestination(destinationId: String) {
         val index = indexById[destinationId] ?: throw IllegalArgumentException("Unknown destination.")
-        synchronized(lock) {
+        val wasActive = synchronized(lock) {
             if (destinationId !in activeIds) {
                 val current = registry.status(destinationId)
                 if (current.state != DestinationState.STOPPED) registry.markStopped(destinationId)
-                publish(destinationId)
-                return
+                false
+            } else {
+                // Mark stopped before disconnect: RootEncoder may dispatch onDisconnect synchronously.
+                registry.markStopped(destinationId)
+                activeIds.remove(destinationId)
+                true
             }
-            // Mark stopped before disconnect: RootEncoder may dispatch onDisconnect synchronously.
-            registry.markStopped(destinationId)
-            activeIds.remove(destinationId)
         }
         publish(destinationId)
+        if (!wasActive) return
         try {
             engine.stopStream(MultiType.RTMP, index)
         } finally {
@@ -149,18 +151,23 @@ internal class RootEncoderMultiDestinationAdapter(
         val attempt = synchronized(lock) { retryAttempts[destinationId] ?: 0 }
         if (RtmpRetryPolicy.isRetryable(reason) && attempt < RtmpRetryPolicy.MAX_ATTEMPTS) {
             val delay = RtmpRetryPolicy.delayMs(attempt)
+            synchronized(lock) {
+                val current = registry.status(destinationId)
+                if (current.state == DestinationState.CONNECTING ||
+                    current.state == DestinationState.LIVE ||
+                    current.state == DestinationState.RETRYING) {
+                    registry.markRetrying(
+                        destinationId,
+                        "Reintentando (${attempt + 1}/${RtmpRetryPolicy.MAX_ATTEMPTS})…"
+                    )
+                    retryAttempts[destinationId] = attempt + 1
+                }
+            }
+            publish(destinationId)
             val canRetry = runCatching {
                 engine.getStreamClient(MultiType.RTMP, index).reTry(delay, reason)
             }.getOrDefault(false)
-            if (canRetry) {
-                synchronized(lock) { retryAttempts[destinationId] = attempt + 1 }
-                updateStatus(
-                    destinationId,
-                    DestinationState.RETRYING,
-                    "Reintentando (${attempt + 1}/${RtmpRetryPolicy.MAX_ATTEMPTS})…"
-                )
-                return
-            }
+            if (canRetry) return
         }
         failDestination(destinationId, "No se pudo conectar. Revisa la red o las credenciales.")
     }
