@@ -964,10 +964,16 @@ class SceneEditorActivity : Activity() {
             keyInput.text?.clear()
             additionalDestinationsInput.text?.clear()
             broadcastActive = false
+            livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+            layers.forEach { it.frame.visibility = View.VISIBLE }
+            updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+            selectedLiveLayerId = null
             stopBroadcastButton.isEnabled = false
             startBroadcastButton.isEnabled = layers.isNotEmpty()
             refreshButton.isEnabled = true
             removeBroadcastPreviewView(sendDetach = false)
+            updateScenePresetButtons()
+            updateHistoryButtons()
             status.text = "Android no permitió iniciar la emisión: " + (error.message ?: "error")
             if (activityStarted) refreshScene()
         }
