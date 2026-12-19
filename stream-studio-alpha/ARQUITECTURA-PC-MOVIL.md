@@ -17,12 +17,14 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 - Expone catálogo y órdenes de inicio/parada por fuente mediante HTTP en 127.0.0.1:8766. El teléfono accede por ADB reverse USB. Publica cada fuente como un RTSP independiente en MediaMTX local, con un identificador por fuente.
 - El capturador funciona separado de su interfaz: cerrar la ventana de ajustes no debe terminar una captura que está en uso.
 - Usa codificación por hardware cuando esté disponible (Intel Quick Sync en este equipo), con degradación medida y seleccionable. No debe forzar una codificación software pesada como ruta normal.
+- El Motorola elige por cada fuente de vídeo uno de tres perfiles de transporte: Rendimiento (540p30 / 1.5 Mbps), Equilibrado (720p30 / 2.5 Mbps, predeterminado) o Calidad (1080p30 / 4.5 Mbps). Ajustan únicamente el RTSP enviado al teléfono; no cambian quién compone ni codifica la emisión RTMP final.
 - No publica claves RTMP ni envía la emisión final a plataformas; la salida final la controla el celular.
 
 ### Aplicación Android
 
 - En esta iteración consulta la laptop por USB ADB reverse; la detección y emparejamiento Wi-Fi autenticado todavía no están implementados.
 - Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema. La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado/URL RTSP.
+- Para juego y cámara permite escoger desde Android el perfil de transporte por fuente. El perfil se aplica al siguiente inicio; para cambiarlo hay que detener y volver a iniciar esa fuente.
 - El editor de escena muestra hasta dos vídeos RTSP (juego/ventana de fondo y webcam PiP), permite arrastrar, cambiar tamaño con pellizco y ordenar capas, y conserva el layout en el teléfono. El servicio de emisión abre esos streams para el compositor GL y los conecta a RootEncoder mediante superficies `SurfaceFilterRender`; no captura la interfaz de control.
 - Las pistas RTSP de micrófono y audio del sistema se decodifican con Media3 a PCM estéreo de 48 kHz y entran a `PcmMixAudioSource`, que mezcla con ganancias independientes. El editor expone controles separados por pista.
 - La escena compuesta se codifica y envía desde Android a **un destino RTMP/RTMPS por sesión**. El servicio conserva estado, permite detener desde la notificación y aplica reintentos de red acotados. Aún no hay fan-out a varios destinos ni Dual Canvas.
@@ -56,7 +58,7 @@ Las ventanas usan identidad de sesión (proceso + handle), por lo que el ID pued
 
 ## Estado real frente al objetivo
 
-Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente Windows loopback-only con control por USB ADB; captura independiente y publisher RTSP por fuente; selección e inicio/parada desde Android; lienzo 16:9 con hasta dos capas de vídeo movibles/redimensionables; superficies GL conectadas al encoder RootEncoder; decodificación y mezcla PCM estéreo de micrófono/audio del sistema con volumen separado; salida RTMP/RTMPS desde el celular a un destino; perfiles H.264 adaptativos, reintentos acotados y notificación de parada. El APK 0.12.0-lab superó pruebas unitarias y compilación Android CI.
+Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente Windows loopback-only con control por USB ADB; captura independiente y publisher RTSP por fuente; selección e inicio/parada desde Android; tres perfiles de transporte de vídeo elegibles en el Motorola (540p30/1.5 Mbps, 720p30/2.5 Mbps y 1080p30/4.5 Mbps); lienzo 16:9 con hasta dos capas de vídeo movibles/redimensionables; superficies GL conectadas al encoder RootEncoder; decodificación y mezcla PCM estéreo de micrófono/audio del sistema con volumen separado; salida RTMP/RTMPS desde el celular a un destino; perfiles H.264 adaptativos, reintentos acotados y notificación de parada. El APK 0.12.0-lab superó pruebas unitarias y compilación Android CI.
 
 Pendiente: validar físicamente en el Motorola el descubrimiento por USB, streams de vídeo/audio reales, sincronía A/V, emisión RTMP privada, reconexión, estabilidad prolongada, temperatura y consumo. La vista previa del editor y el servicio de emisión pueden abrir decodificadores separados para los mismos RTSP, por lo que se debe medir y optimizar el coste de decodificación. La ruta de juego usa GDI provisional; debe migrar a Windows Graphics Capture/D3D11 después de medir. También faltan selección avanzada/recorte/bloqueo/deshacer, overlays, Dual Canvas, varios destinos RTMP simultáneos, pairing Wi-Fi autenticado y gestión protegida de credenciales con Android Keystore.
 
