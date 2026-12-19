@@ -55,10 +55,24 @@ try { Resolve-MultiLikeCaptureProfile -CaptureProfile 'ultra' | Out-Null } catch
 if (-not $invalidProfile) { throw 'Unknown capture profiles must be rejected.' }
 if ($path -ne $id) { throw 'Source RTSP path is not stable.' }
 
-$window = [pscustomobject]@{ kind='window'; displayName='Game Window - Test' }
+$window = [pscustomobject]@{ kind='window'; displayName='Game Window - Test'; windowHandle='123456' }
 $windowArgs = @(New-MultiLikeCaptureArguments -Source $window -RtspUrl "rtsp://127.0.0.1:8554/$path")
-if ($windowArgs -notcontains 'gdigrab' -or $windowArgs -notcontains 'title=Game Window - Test') {
-    throw 'Window capture arguments are incomplete.'
+if ($windowArgs -notcontains 'gdigrab' -or $windowArgs -notcontains 'hwnd=123456') {
+    throw 'Window capture must target the exact catalogued HWND.'
+}
+if ($windowArgs -contains 'title=Game Window - Test') {
+    throw 'Window capture must not fall back to ambiguous title matching.'
+}
+$invalidWindowHandleRejected = $false
+try {
+    $invalidWindow = [pscustomobject]@{ kind='window'; displayName='Invalid'; windowHandle='not-a-handle' }
+    New-MultiLikeCaptureArguments -Source $invalidWindow -RtspUrl "rtsp://127.0.0.1:8554/$path" | Out-Null
+}
+catch {
+    $invalidWindowHandleRejected = $true
+}
+if (-not $invalidWindowHandleRejected) {
+    throw 'Invalid window handles must be rejected before capture starts.'
 }
 if ($windowArgs -notcontains 'h264_qsv') { throw 'Video sources must use the hardware encoder.' }
 

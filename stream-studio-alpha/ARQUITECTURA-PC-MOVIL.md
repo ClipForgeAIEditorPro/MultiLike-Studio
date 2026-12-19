@@ -16,6 +16,7 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 - Captura cada fuente de forma independiente. El juego no debe quedar pegado permanentemente a la webcam ni al micrófono.
 - Expone catálogo y órdenes de inicio/parada por fuente mediante HTTP en 127.0.0.1:8766. El teléfono accede por ADB reverse USB. Publica cada fuente como un RTSP independiente en MediaMTX local, con un identificador por fuente.
 - El capturador funciona separado de su interfaz: cerrar la ventana de ajustes no debe terminar una captura que está en uso.
+- La captura GDI de ventanas identifica el objetivo por su HWND obtenido del catálogo, no por el título visible, para evitar seleccionar otra ventana con el mismo nombre. Sigue siendo un backend provisional y no garantiza compatibilidad con todos los juegos o modos de pantalla completa.
 - Usa codificación por hardware cuando esté disponible (Intel Quick Sync en este equipo), con degradación medida y seleccionable. No debe forzar una codificación software pesada como ruta normal.
 - El Motorola elige por cada fuente de vídeo uno de tres perfiles de transporte: Rendimiento (540p30 / 1.5 Mbps), Equilibrado (720p30 / 2.5 Mbps, predeterminado) o Calidad (1080p30 / 4.5 Mbps). Ajustan únicamente el RTSP enviado al teléfono; no cambian quién compone ni codifica la emisión RTMP final.
 - No publica claves RTMP ni envía la emisión final a plataformas; la salida final la controla el celular.

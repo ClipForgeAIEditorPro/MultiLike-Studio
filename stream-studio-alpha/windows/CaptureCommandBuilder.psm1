@@ -69,9 +69,13 @@ function New-MultiLikeCaptureArguments {
 
     switch ([string]$Source.kind) {
         'window' {
-            $title = [string]$Source.displayName
-            if ([string]::IsNullOrWhiteSpace($title)) { throw 'The window source has no title.' }
-            $arguments.AddRange([string[]]@('-f','gdigrab','-framerate',"$Fps",'-draw_mouse','1','-i',"title=$title"))
+            $handleText = [string]$Source.windowHandle
+            [long]$windowHandle = 0
+            if (-not [long]::TryParse($handleText, [ref]$windowHandle) -or $windowHandle -le 0) {
+                throw 'The window source has no valid window handle.'
+            }
+            # HWND targets the selected window even when multiple windows share a title.
+            $arguments.AddRange([string[]]@('-f','gdigrab','-framerate',"$Fps",'-draw_mouse','1','-i',"hwnd=$windowHandle"))
             $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
             $bitrate = "$VideoBitrateKbps" + "k"
             $arguments.AddRange([string[]]@(
