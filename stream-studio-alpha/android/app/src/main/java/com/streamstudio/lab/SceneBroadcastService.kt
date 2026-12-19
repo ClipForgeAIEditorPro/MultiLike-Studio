@@ -287,8 +287,8 @@ class SceneBroadcastService : Service() {
             )
         }
         val array = org.json.JSONArray(json)
-        require(array.length() in 2..BroadcastDestinationPolicy.MAX_DESTINATIONS) {
-            "Multi-destination mode requires between two and four destinations."
+        require(array.length() in 1..BroadcastDestinationPolicy.MAX_DESTINATIONS) {
+            "La emisión admite entre uno y cuatro destinos."
         }
         return List(array.length()) { index ->
             val item = array.getJSONObject(index)

@@ -26,6 +26,8 @@ import android.widget.FrameLayout
 import android.widget.SeekBar
 import android.widget.ScrollView
 import android.widget.LinearLayout
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.TextView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -71,6 +73,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var serverInput: EditText
     private lateinit var keyInput: EditText
     private lateinit var additionalDestinationsInput: EditText
+    private lateinit var primaryCanvasProfileSpinner: Spinner
     private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
     private lateinit var saveSceneButton: Button
@@ -491,9 +494,33 @@ class SceneEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
         ).apply { topMargin = dp(6) })
 
+        val profileSelectionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        profileSelectionRow.addView(
+            label("Formato principal", 12f, Color.rgb(170, 177, 190)),
+            LinearLayout.LayoutParams(0, dp(42), 0.42f)
+        )
+        primaryCanvasProfileSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@SceneEditorActivity,
+                android.R.layout.simple_spinner_item,
+                listOf("Horizontal 16:9", "Vertical 9:16")
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            setSelection(0)
+        }
+        profileSelectionRow.addView(
+            primaryCanvasProfileSpinner,
+            LinearLayout.LayoutParams(0, dp(42), 0.58f)
+        )
+        root.addView(profileSelectionRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+        ).apply { topMargin = dp(6) })
+
         additionalDestinationsInput = EditText(this).apply {
             isSaveEnabled = false
-            hint = "Destinos extra (servidor RTMP|clave), uno por línea · hasta 3"
+            hint = "Destinos extra: servidor RTMP|clave|vertical (opcional), uno por línea · hasta 3"
             textSize = 12f
             setSingleLine(false)
             minLines = 2
@@ -530,7 +557,7 @@ class SceneEditorActivity : Activity() {
         ).apply { topMargin = dp(4) })
 
         root.addView(label(
-            "La clave solo permanece en memoria durante el inicio. Para multistream, añade un destino por línea con formato servidor RTMP|clave; todos comparten este mismo lienzo.",
+            "La clave solo permanece en memoria durante el inicio. El destino principal usa el formato seleccionado; en cada destino extra puedes añadir |horizontal o |vertical al final para asignarle su propio lienzo.",
             10f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(4), 0, 0) })
@@ -755,12 +782,18 @@ class SceneEditorActivity : Activity() {
             return
         }
 
+        val primaryProfile = if (primaryCanvasProfileSpinner.selectedItemPosition == 1) {
+            SceneCanvasProfile.PORTRAIT_9_16
+        } else {
+            SceneCanvasProfile.LANDSCAPE_16_9
+        }
         val destinationItems = org.json.JSONArray().put(
             JSONObject()
                 .put("id", "primary")
                 .put("displayName", "Destino principal")
                 .put("endpoint", endpoint)
                 .put("outputGroupId", "program-main")
+                .put("canvasProfileId", primaryProfile.id)
         )
         val extraLines = additionalDestinationsInput.text?.toString().orEmpty()
             .lineSequence()
@@ -775,17 +808,23 @@ class SceneEditorActivity : Activity() {
         }
         try {
             extraLines.forEachIndexed { index, line ->
-                val parts = line.split("|", limit = 2)
-                require(parts.size == 2) {
-                    "Cada destino extra debe tener el formato servidor RTMP|clave."
+                val parts = line.split("|", limit = 3)
+                require(parts.size in 2..3) {
+                    "Cada destino extra debe tener el formato servidor RTMP|clave|horizontal o vertical."
                 }
                 val extraEndpoint = RtmpEndpointBuilder.build(parts[0], parts[1])
+                val extraProfile = if (parts.size == 3) {
+                    SceneCanvasProfile.fromDestinationLabel(parts[2])
+                } else {
+                    primaryProfile
+                }
                 destinationItems.put(
                     JSONObject()
                         .put("id", "destination-${index + 2}")
                         .put("displayName", "Destino ${index + 2}")
                         .put("endpoint", extraEndpoint)
                         .put("outputGroupId", "program-main")
+                        .put("canvasProfileId", extraProfile.id)
                 )
             }
         } catch (error: IllegalArgumentException) {
@@ -864,7 +903,8 @@ class SceneEditorActivity : Activity() {
             )
 
         persistLayouts()
-        val destinationsJson = if (destinationItems.length() > 1) destinationItems.toString() else ""
+        // Always send JSON, including one destination, so its selected aspect ratio is preserved.
+        val destinationsJson = destinationItems.toString()
         pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString(), destinationsJson)
         startBroadcastButton.isEnabled = false
         stopBroadcastButton.isEnabled = true

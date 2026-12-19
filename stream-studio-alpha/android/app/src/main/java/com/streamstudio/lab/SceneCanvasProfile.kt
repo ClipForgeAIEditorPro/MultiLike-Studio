@@ -16,6 +16,15 @@ internal enum class SceneCanvasProfile(
         fun fromId(id: String): SceneCanvasProfile =
             entries.firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("Formato de salida no compatible.")
+
+        fun fromDestinationLabel(raw: String): SceneCanvasProfile =
+            when (raw.trim().lowercase().replace(" ", "").replace("_", "").replace("-", "")) {
+                "horizontal", "landscape", "16:9", "16x9" -> LANDSCAPE_16_9
+                "vertical", "portrait", "9:16", "9x16" -> PORTRAIT_9_16
+                else -> throw IllegalArgumentException(
+                    "Formato de destino no válido. Usa horizontal o vertical."
+                )
+            }
     }
 }
 
