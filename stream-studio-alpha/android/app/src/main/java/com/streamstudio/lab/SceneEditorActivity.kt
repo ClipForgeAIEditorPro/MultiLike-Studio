@@ -103,6 +103,7 @@ class SceneEditorActivity : Activity() {
     private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
+    private var livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
     private var screenActive = false
     private var broadcastPreviewView: TextureView? = null
     private var broadcastPreviewSurface: Surface? = null
@@ -132,7 +133,13 @@ class SceneEditorActivity : Activity() {
             val active = state.getBoolean("active", false)
             if (broadcastActive != active) {
                 broadcastActive = active
+                if (!active && pendingBroadcastStart == null) {
+                    livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+                    layers.forEach { it.frame.visibility = View.VISIBLE }
+                    updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+                }
                 updateScenePresetButtons()
+                updateHistoryButtons()
             }
             if (::startBroadcastButton.isInitialized) {
                 startBroadcastButton.isEnabled = !active && layers.isNotEmpty()
@@ -183,9 +190,13 @@ class SceneEditorActivity : Activity() {
                     message.contains("rechazó", ignoreCase = true) ||
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
+                    livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
                     updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+                    layers.forEach { it.frame.visibility = View.VISIBLE }
                     selectedLiveLayerId = null
                     removeBroadcastPreviewView(sendDetach = false)
+                    updateScenePresetButtons()
+                    updateHistoryButtons()
                     canvasTitle.text = "VISTA PREVIA · RTSP por USB"
                     stopBroadcastButton.isEnabled = false
                     refreshButton.isEnabled = true
@@ -904,7 +915,13 @@ class SceneEditorActivity : Activity() {
         // Always send JSON, including one destination, so its selected aspect ratio is preserved.
         val destinationsJson = destinationItems.toString()
         pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString(), destinationsJson)
+        livePreviewProfile = primaryProfile
+        if (primaryProfile == SceneCanvasProfile.PORTRAIT_9_16) {
+            layers.forEach { it.frame.visibility = View.GONE }
+        }
         updateCanvasAspect(primaryProfile)
+        updateScenePresetButtons()
+        updateHistoryButtons()
         startBroadcastButton.isEnabled = false
         stopBroadcastButton.isEnabled = true
         refreshButton.isEnabled = false
@@ -1084,6 +1101,15 @@ class SceneEditorActivity : Activity() {
                     ?: SceneCanvasProfile.LANDSCAPE_16_9.id
             )
         }.getOrDefault(SceneCanvasProfile.LANDSCAPE_16_9)
+        livePreviewProfile = selectedProfile
+        broadcastActive = true
+        layers.forEach { layer ->
+            layer.frame.visibility = if (selectedProfile == SceneCanvasProfile.PORTRAIT_9_16) {
+                View.GONE
+            } else {
+                View.VISIBLE
+            }
+        }
         updateCanvasAspect(selectedProfile)
         val preview = broadcastPreviewView ?: return
         preview.alpha = 1f
@@ -1103,10 +1129,26 @@ class SceneEditorActivity : Activity() {
             layer.player = null
             layer.frame.removeView(layer.playerView)
         }
-        selectedLiveLayerId = layers.firstOrNull()?.stream?.sourceId
-        updateLiveLayerChrome()
-        canvasTitle.text = "VISTA PREVIA · ESCENA COMPUESTA EN DIRECTO"
-        status.text = "Vista previa del mismo lienzo que se está transmitiendo."
+        selectedLiveLayerId = if (selectedProfile == SceneCanvasProfile.LANDSCAPE_16_9) {
+            layers.firstOrNull()?.stream?.sourceId
+        } else {
+            null
+        }
+        if (selectedProfile == SceneCanvasProfile.LANDSCAPE_16_9) {
+            updateLiveLayerChrome()
+        }
+        canvasTitle.text = if (selectedProfile == SceneCanvasProfile.PORTRAIT_9_16) {
+            "VISTA PREVIA · SALIDA VERTICAL 9:16"
+        } else {
+            "VISTA PREVIA · ESCENA COMPUESTA EN DIRECTO"
+        }
+        status.text = if (selectedProfile == SceneCanvasProfile.PORTRAIT_9_16) {
+            "Salida vertical activa. Para mover o recortar sus capas, detén el directo y usa el editor vertical 9:16."
+        } else {
+            "Vista previa del mismo lienzo que se está transmitiendo."
+        }
+        updateScenePresetButtons()
+        updateHistoryButtons()
         startBroadcastButton.isEnabled = false
         stopBroadcastButton.isEnabled = true
         refreshButton.isEnabled = false
@@ -1361,10 +1403,14 @@ class SceneEditorActivity : Activity() {
         updateHistoryButtons()
     }
 
+    private fun canEditHorizontalLayout(): Boolean =
+        livePreviewProfile == SceneCanvasProfile.LANDSCAPE_16_9
+
     private fun updateHistoryButtons() {
         if (::undoLayoutButton.isInitialized) {
-            undoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canUndo
-            redoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canRedo
+            val enabled = canEditHorizontalLayout()
+            undoLayoutButton.isEnabled = enabled && layers.isNotEmpty() && layoutHistory.canUndo
+            redoLayoutButton.isEnabled = enabled && layers.isNotEmpty() && layoutHistory.canRedo
         }
         updateSelectedLayerControls()
     }
@@ -1418,18 +1464,19 @@ class SceneEditorActivity : Activity() {
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        val enabled = canEditHorizontalLayout()
         selectedLayerLabel.text = "Capa: " + selected.stream.displayName.take(22)
         lockLayerButton.text = if (layout.locked) "Desbloquear" else "Bloquear"
-        lockLayerButton.isEnabled = true
+        lockLayerButton.isEnabled = enabled
         visibilityLayerButton.text = if (layout.visible) "Ocultar" else "Mostrar"
-        visibilityLayerButton.isEnabled = true
+        visibilityLayerButton.isEnabled = enabled
         opacityLabel.text = "Opacidad: " + (layout.opacity * 100f).roundToInt() + "%"
         bindingOpacityControl = true
         opacitySeekBar.progress = (layout.opacity * 100f).roundToInt().coerceIn(0, 100)
-        opacitySeekBar.isEnabled = true
+        opacitySeekBar.isEnabled = enabled
         bindingOpacityControl = false
         rotationLabel.text = "Giro: ${layout.rotationDegrees}°"
-        rotateLayerButton.isEnabled = !layout.locked
+        rotateLayerButton.isEnabled = enabled && !layout.locked
         bindCropControls(layout)
     }
 
@@ -1439,7 +1486,7 @@ class SceneEditorActivity : Activity() {
         cropZoomSeekBar.progress = ((crop.zoom - 1f) * 100f).roundToInt().coerceIn(0, 200)
         cropPanXSeekBar.progress = (100f + crop.panX * 100f).roundToInt().coerceIn(0, 200)
         cropPanYSeekBar.progress = (100f + crop.panY * 100f).roundToInt().coerceIn(0, 200)
-        val enabled = !layout.locked
+        val enabled = !layout.locked && canEditHorizontalLayout()
         cropZoomSeekBar.isEnabled = enabled
         cropPanXSeekBar.isEnabled = enabled && crop.zoom > 1f
         cropPanYSeekBar.isEnabled = enabled && crop.zoom > 1f
@@ -1855,7 +1902,7 @@ class SceneEditorActivity : Activity() {
             status.text = "Activa al menos una fuente de vídeo antes de editar el lienzo vertical."
             return
         }
-        if (broadcastActive) {
+        if (broadcastActive || pendingBroadcastStart != null) {
             status.text = "Detén la emisión para cambiar y guardar la composición vertical."
             return
         }
@@ -2110,12 +2157,14 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun updateScenePresetButtons() {
-        if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty()
+        val canEdit = canEditHorizontalLayout()
+        if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty() && canEdit
         if (::manageScenesButton.isInitialized) {
-            manageScenesButton.isEnabled = readScenePresets()?.isNotEmpty() == true
+            manageScenesButton.isEnabled = readScenePresets()?.isNotEmpty() == true && canEdit
         }
         if (::editVerticalCanvasButton.isInitialized) {
-            editVerticalCanvasButton.isEnabled = layers.isNotEmpty() && !broadcastActive
+            editVerticalCanvasButton.isEnabled = layers.isNotEmpty() &&
+                !broadcastActive && pendingBroadcastStart == null
         }
     }
 
@@ -2404,6 +2453,12 @@ class SceneEditorActivity : Activity() {
                 .getString(SceneBroadcastService.PREF_PREVIEW_PROFILE, SceneCanvasProfile.LANDSCAPE_16_9.id)
             val profile = runCatching { SceneCanvasProfile.fromId(storedProfile.orEmpty()) }
                 .getOrDefault(SceneCanvasProfile.LANDSCAPE_16_9)
+            livePreviewProfile = profile
+            if (profile == SceneCanvasProfile.PORTRAIT_9_16) {
+                layers.forEach { it.frame.visibility = View.GONE }
+            }
+            updateScenePresetButtons()
+            updateHistoryButtons()
             canvas.post { updateCanvasAspect(profile) }
             ensureBroadcastPreviewView()
             broadcastPreviewSurface?.let { surface ->
@@ -2413,6 +2468,9 @@ class SceneEditorActivity : Activity() {
                 }
             }
         } else {
+            livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+            layers.forEach { it.frame.visibility = View.VISIBLE }
+            updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
             removeBroadcastPreviewView(sendDetach = false)
             refreshScene()
         }
