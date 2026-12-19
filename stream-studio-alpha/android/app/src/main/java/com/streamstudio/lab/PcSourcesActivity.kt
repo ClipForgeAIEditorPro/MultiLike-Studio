@@ -3,6 +3,8 @@ package com.streamstudio.lab
 import android.app.Activity
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
@@ -26,6 +28,17 @@ class PcSourcesActivity : Activity() {
     private var activeStreams: Map<String, PcActiveStream> = emptyMap()
     private val pendingActions = mutableSetOf<String>()
     private val selectedCaptureProfiles = mutableMapOf<String, String>()
+    private val progressViews = mutableMapOf<String, TextView>()
+    private val statusHandler = Handler(Looper.getMainLooper())
+    private var screenActive = false
+    private var statusPollInFlight = false
+    private val statusPoll = object : Runnable {
+        override fun run() {
+            if (!screenActive || isFinishing || isDestroyed) return
+            refreshStreamStatuses()
+            statusHandler.postDelayed(this, PcStreamPollingPolicy.POLL_INTERVAL_MS)
+        }
+    }
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -152,6 +165,52 @@ class PcSourcesActivity : Activity() {
         }
     }
 
+    private fun refreshStreamStatuses() {
+        if (!PcStreamPollingPolicy.shouldPoll(
+                isScreenActive = screenActive,
+                isLoading = loading,
+                isPollInFlight = statusPollInFlight,
+                hasPendingActions = pendingActions.isNotEmpty()
+            )
+        ) return
+
+        statusPollInFlight = true
+        worker.execute {
+            val result = runCatching { PcAgentClient.fetchStreams() }
+            runOnUiThread {
+                statusPollInFlight = false
+                if (!screenActive || isFinishing || isDestroyed) return@runOnUiThread
+
+                val streams = result.getOrNull() ?: return@runOnUiThread
+                val updatedStreams = streams.associateBy { it.sourceId }
+                val sourceStateChanged =
+                    activeStreams.keys != updatedStreams.keys ||
+                    activeStreams.any { (sourceId, previous) ->
+                        val current = updatedStreams[sourceId]
+                        current == null ||
+                            previous.state != current.state ||
+                            previous.captureProfile != current.captureProfile ||
+                            previous.exitCode != current.exitCode
+                    }
+
+                activeStreams = updatedStreams
+                updateSceneButton()
+
+                if (sourceStateChanged) {
+                    renderSources()
+                } else {
+                    updatedStreams.values
+                        .filter { it.state == "active" && it.kind == "window" || it.state == "active" && it.kind == "camera" }
+                        .forEach { stream ->
+                            progressViews[stream.sourceId]?.let { view ->
+                                updateProgressLabel(view, stream)
+                            }
+                        }
+                }
+            }
+        }
+    }
+
     private fun performSourceAction(
         source: PcSource,
         currentlyActive: Boolean,
@@ -207,7 +266,49 @@ class PcSourcesActivity : Activity() {
         }
     }
 
+    private fun updateProgressLabel(view: TextView, stream: PcActiveStream) {
+        val progress = stream.progress
+        val stale = progress?.ageSeconds?.let { it > 8 } == true
+        val expectedFps = PcCaptureProfile.find(stream.captureProfile)?.fps ?: 30
+        val belowFpsTarget = progress?.fps?.let { it < expectedFps * 0.9 } == true
+        val belowRealtime = progress?.speed?.let { it < 0.95 } == true
+        val progressText = when {
+            progress == null -> "Rendimiento: esperando métricas de FFmpeg"
+            stale -> "Métricas desactualizadas · última señal hace " +
+                (progress.ageSeconds ?: 0) + " s"
+            else -> buildString {
+                append("Medición de FFmpeg")
+                progress.fps?.let {
+                    append(" · ")
+                    append(String.format(java.util.Locale.US, "%.1f FPS", it))
+                }
+                progress.bitrateKbps?.let {
+                    append(" · ")
+                    append(String.format(java.util.Locale.US, "%.0f kb/s", it))
+                }
+                progress.speed?.let {
+                    append(" · ")
+                    append(String.format(java.util.Locale.US, "%.2fx", it))
+                }
+                progress.dropFrames?.let {
+                    append(" · descartes ")
+                    append(it)
+                }
+                when {
+                    belowRealtime -> append(" · codificación por debajo del tiempo real")
+                    belowFpsTarget -> append(" · FPS inferiores al objetivo")
+                }
+            }
+        }
+        val warning = stale || belowFpsTarget || belowRealtime
+        view.text = progressText
+        view.setTextColor(
+            if (warning) Color.rgb(245, 186, 80) else Color.rgb(145, 154, 170)
+        )
+    }
+
     private fun renderSources() {
+        progressViews.clear()
         sourceList.removeAllViews()
         if (lastSources.isEmpty()) {
             sourceList.addView(label(
@@ -267,41 +368,12 @@ class PcSourcesActivity : Activity() {
                 }
 
                 if (running && source.mediaType == "video") {
-                    val progress = stream?.progress
-                    val stale = progress?.ageSeconds?.let { it > 8 } == true
-                    val expectedFps = PcCaptureProfile.find(stream?.captureProfile.orEmpty())?.fps ?: 30
-                    val belowFpsTarget = progress?.fps?.let { it < expectedFps * 0.9 } == true
-                    val belowRealtime = progress?.speed?.let { it < 0.95 } == true
-                    val progressText = when {
-                        progress == null -> "Rendimiento: esperando métricas de FFmpeg"
-                        stale -> "Métricas desactualizadas · última señal hace " +
-                            (progress?.ageSeconds ?: 0) + " s"
-                        else -> buildString {
-                            append("Medición de FFmpeg")
-                            progress.fps?.let {
-                                append(" · ")
-                                append(String.format(java.util.Locale.US, "%.1f FPS", it))
-                            }
-                            progress.bitrateKbps?.let {
-                                append(" · ")
-                                append(String.format(java.util.Locale.US, "%.0f kb/s", it))
-                            }
-                            progress.speed?.let {
-                                append(" · ")
-                                append(String.format(java.util.Locale.US, "%.2fx", it))
-                            }
-                            progress.dropFrames?.let {
-                                append(" · descartes ")
-                                append(it)
-                            }
-                        }
+                    val progressLabel = label("", 11f, Color.rgb(145, 154, 170)).apply {
+                        setPadding(0, dp(6), 0, 0)
                     }
-                    val warning = stale || belowFpsTarget || belowRealtime
-                    card.addView(label(
-                        progressText,
-                        11f,
-                        if (warning) Color.rgb(245, 186, 80) else Color.rgb(145, 154, 170)
-                    ).apply { setPadding(0, dp(6), 0, 0) })
+                    progressViews[source.id] = progressLabel
+                    updateProgressLabel(progressLabel, stream)
+                    card.addView(progressLabel)
                 }
 
                 if (source.mediaType == "video") {
@@ -362,7 +434,22 @@ class PcSourcesActivity : Activity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        screenActive = true
+        statusHandler.removeCallbacks(statusPoll)
+        statusHandler.postDelayed(statusPoll, PcStreamPollingPolicy.POLL_INTERVAL_MS)
+    }
+
+    override fun onPause() {
+        screenActive = false
+        statusHandler.removeCallbacks(statusPoll)
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        screenActive = false
+        statusHandler.removeCallbacks(statusPoll)
         worker.shutdownNow()
         super.onDestroy()
     }
