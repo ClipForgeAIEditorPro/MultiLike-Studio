@@ -83,7 +83,7 @@ function Get-SourceCatalog {
     return ($catalogText | ConvertFrom-Json -ErrorAction Stop)
 }
 
-function Stop-SourceProcess([System.Diagnostics.Process]$Process) {
+function Stop-SourceWorkerProcess([System.Diagnostics.Process]$Process) {
     if (-not $Process) { return }
     try {
         $Process.Refresh()
@@ -160,7 +160,7 @@ function Stop-SourceProcess([string]$SourceId) {
     }
 
     $entry = $activeStreams[$SourceId]
-    Stop-SourceProcess -Process $entry.Process
+    Stop-SourceWorkerProcess -Process $entry.Process
     $activeStreams.Remove($SourceId)
     return @{ Status = 200; Reason = 'OK'; Body = @{ ok = $true; sourceId = $SourceId; state = 'stopped' } }
 }
@@ -258,7 +258,7 @@ try {
 }
 finally {
     foreach ($sourceId in @($activeStreams.Keys)) {
-        Stop-SourceProcess -Process $activeStreams[$sourceId].Process
+        Stop-SourceWorkerProcess -Process $activeStreams[$sourceId].Process
     }
     $listener.Stop()
 }
