@@ -59,11 +59,9 @@ internal object PcStreamHealthFormatter {
                             append(" · descartes ")
                             append(it)
                         }
-                        when {
-                            slow -> append(" · lento (codificación)")
-                            lowCaptureFps -> append(" · captura de ventana lenta")
-                            lowFps -> append(" · FPS de salida bajos")
-                        }
+                        if (slow) append(" · lento (codificación)")
+                        if (lowCaptureFps) append(" · captura de ventana lenta")
+                        if (lowFps) append(" · FPS de salida bajos")
                     }
                 }
             }
