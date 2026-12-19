@@ -193,3 +193,9 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - El agente ahora distingue `active` (salida reciente), `starting` (ventana inicial de hasta 8 segundos), `stalled` (proceso vivo sin salida reciente tras la ventana inicial) y `failed` (proceso terminado).
 - Android mantiene el botón **Detener fuente** para estados `starting` y `stalled`, muestra una advertencia de falta de señal y no habilita el editor de escena con una fuente degradada. Así se puede liberar el worker sin intentar iniciar un duplicado.
 - Validación automatizada: el workflow Windows debe confirmar sintaxis PowerShell, integración del agente y compilación de helpers nativos. Esta modificación no demuestra captura real ni reconexión física; queda pendiente prueba con ventana/juego real y caída inducida de FFmpeg/WGC.
+
+
+## Estado de fuente — política determinista y pruebas de transición — 2026-12-19
+- Extraída la decisión de estado del worker a `Get-MultiLikeSourceState`, con precedencia explícita: proceso terminado → `failed`; medios recientes → `active`; dentro de la gracia inicial → `starting`; proceso vivo sin medios tras la gracia → `stalled`.
+- Añadidas pruebas de integración para los cuatro casos, incluyendo la transición de worker silencioso después de la ventana de inicio. Esto verifica la política sin depender de tiempos reales de captura.
+- La prueba no simula WGC ni garantiza que el juego siga entregando fotogramas; la aceptación de captura real y de recuperación tras pérdida de señal sigue pendiente en Windows físico y Motorola.
