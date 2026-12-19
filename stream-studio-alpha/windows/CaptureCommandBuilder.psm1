@@ -125,7 +125,8 @@ function New-MultiLikeWgcCaptureArguments {
         [Parameter(Mandatory=$true)][ValidateRange(1,8192)][int]$InputHeight,
         [ValidateRange(10,60)][int]$Fps = 30,
         [ValidateRange(360,1080)][int]$Height = 720,
-        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500,
+        [bool]$UseQsvVpp = $false
     )
     if ([string]$Source.kind -ne 'window') {
         throw 'Windows Graphics Capture can only be used with window sources.'
@@ -140,6 +141,12 @@ function New-MultiLikeWgcCaptureArguments {
 
     $arguments = New-Object 'System.Collections.Generic.List[string]'
     $arguments.AddRange([string[]]@('-hide_banner','-loglevel','warning'))
+    if ($UseQsvVpp) {
+        $arguments.AddRange([string[]]@(
+            '-init_hw_device','qsv=hw',
+            '-filter_hw_device','hw'
+        ))
+    }
     $arguments.AddRange([string[]]@(
         '-f','rawvideo',
         '-pixel_format','bgra',
@@ -147,7 +154,13 @@ function New-MultiLikeWgcCaptureArguments {
         '-framerate',"$Fps",
         '-i','pipe:0'
     ))
-    $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
+    if ($UseQsvVpp) {
+        # The capability probe verifies BGRA -> QSV hardware frames on this laptop.
+        $filter = "vpp_qsv=w=-1:h=" + $Height + ":format=qsv"
+    }
+    else {
+        $filter = "scale=-2:" + $Height + ":flags=fast_bilinear,format=nv12"
+    }
     $bitrate = "$VideoBitrateKbps" + 'k'
     $arguments.AddRange([string[]]@(
         '-vf',$filter,'-c:v','h264_qsv','-preset','veryfast',
