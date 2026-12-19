@@ -28,7 +28,8 @@ internal data class PcSourceCatalog(
     val ffmpegAvailable: Boolean,
     val directShowStatus: String,
     val systemAudioAvailable: Boolean,
-    val videoEncoder: PcVideoEncoderStatus = PcVideoEncoderStatusParser.parse(null)
+    val videoEncoder: PcVideoEncoderStatus = PcVideoEncoderStatusParser.parse(null),
+    val windowCaptureBackend: String = "gdi"
 )
 
 internal object PcSourceCatalogParser {

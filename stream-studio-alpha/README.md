@@ -26,7 +26,15 @@ El catálogo windows/FUENTES.ps1 devuelve ventanas activas, cámaras y micrófon
 6. El teléfono muestra el estado y la dirección RTSP de cada flujo. **Esta iteración todavía no reproduce esas señales en un lienzo multicapa ni las transmite como una escena final**: esa es la siguiente parte del motor Android. Detén las fuentes individualmente al terminar. Ctrl+C en Windows cierra el agente, MediaMTX y los túneles USB.
 
 
+## Captura de ventanas GDI o Windows Graphics Capture (experimental)
+
+- El uso normal no cambia: ejecuta INICIAR-SERVIDOR-LOCAL.cmd y la captura de ventanas utiliza GDI.
+- Para probar WGC, descarga el artefacto multilike-capture-wgc-windows-x64 desde el workflow Core Windows y copia multilike-capture-wgc.exe a windows/tools junto a FFmpeg. Después ejecuta INICIAR-SERVIDOR-LOCAL.cmd wgc.
+- WGC captura solo ventanas no minimizadas y es experimental. Cámara, micrófono y audio del sistema siguen utilizando sus capturadores independientes. Para volver al método anterior basta con ejecutar INICIAR-SERVIDOR-LOCAL.cmd gdi o sin argumento.
+- Android mostrará el método activo. Compara una misma ventana/juego en ambos modos: FPS del juego, uso de CPU/GPU (incluye Video Encode), FPS de captura, velocidad, temperatura y retraso. No asumas que WGC consume menos: la implementación actual copia cada imagen D3D11 a memoria CPU antes de Quick Sync y aún debe medirse en el equipo real.
+
 ## Emisión de escena laptop → celular (0.12.0-lab)
+
 
 1. En Windows coloca FFmpeg, MediaMTX, ADB y el helper WASAPI en `windows/tools/` o en PATH. Ejecuta `windows/INICIAR-SERVIDOR-LOCAL.cmd`. El agente queda limitado a loopback y crea el túnel USB; no abre puertos en el router.
 2. Conecta el Motorola por USB, activa Depuración USB y autoriza la laptop. En **Fuentes de mi laptop**, actualiza el catálogo y activa de forma independiente el juego/ventana, la webcam, el micrófono y el audio del sistema que vayas a usar.

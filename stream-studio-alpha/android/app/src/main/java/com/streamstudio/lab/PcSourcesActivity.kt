@@ -21,6 +21,7 @@ class PcSourcesActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var summary: TextView
     private lateinit var encoderStatus: TextView
+    private lateinit var captureBackendStatus: TextView
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var sceneButton: Button
@@ -98,11 +99,19 @@ class PcSourcesActivity : Activity() {
 
         summary = label("", 12f, Color.rgb(145, 154, 170))
         root.addView(summary)
+
+        captureBackendStatus = label(
+            "Captura de ventanas: GDI (modo normal)",
+            12f,
+            Color.rgb(145, 154, 170)
+        ).apply { setPadding(0, dp(5), 0, 0) }
+        root.addView(captureBackendStatus)
+
         encoderStatus = label(
             "Aceleración de vídeo: comprobando Intel Quick Sync…",
             12f,
             Color.rgb(145, 154, 170)
-        ).apply { setPadding(0, dp(5), 0, dp(8)) }
+        ).apply { setPadding(0, dp(3), 0, dp(8)) }
         root.addView(encoderStatus)
 
         val scroll = ScrollView(this)
@@ -141,6 +150,16 @@ class PcSourcesActivity : Activity() {
                     activeStreams = streams.associateBy { it.sourceId }
                     updateSceneButton()
                     status.text = "Laptop conectada · control USB activo"
+                    val isExperimentalWgc = catalog.windowCaptureBackend == "wgc"
+                    captureBackendStatus.text = if (isExperimentalWgc) {
+                        "Captura de ventanas: WGC (experimental)"
+                    } else {
+                        "Captura de ventanas: GDI (modo normal)"
+                    }
+                    captureBackendStatus.setTextColor(
+                        if (isExperimentalWgc) Color.rgb(245, 186, 80)
+                        else Color.rgb(145, 154, 170)
+                    )
                     encoderStatus.text = if (catalog.videoEncoder.available) {
                         "Aceleración de vídeo lista · Intel Quick Sync"
                     } else {

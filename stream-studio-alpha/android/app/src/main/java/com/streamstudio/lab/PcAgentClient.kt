@@ -51,7 +51,9 @@ internal object PcAgentClient {
         }
         val videoEncoder = PcVideoEncoderStatusParser.parse(health.optJSONObject("videoEncoder"))
         return PcSourceCatalogParser.parse(request("GET", "/v1/sources")).copy(
-            videoEncoder = videoEncoder
+            videoEncoder = videoEncoder,
+            windowCaptureBackend = health.optString("windowCaptureBackend", "gdi")
+                .lowercase(java.util.Locale.ROOT)
         )
     }
 
