@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.streamstudio.lab"
     compileSdk = 35
-    defaultConfig { applicationId = "com.streamstudio.lab"; minSdk = 26; targetSdk = 35; versionCode = 8; versionName = "0.8.0-lab" }
+    defaultConfig { applicationId = "com.streamstudio.lab"; minSdk = 26; targetSdk = 35; versionCode = 9; versionName = "0.9.0-lab" }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     buildTypes {
@@ -22,4 +22,5 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.5.1")
     implementation("com.github.pedroSG94.RootEncoder:library:2.8.2")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
