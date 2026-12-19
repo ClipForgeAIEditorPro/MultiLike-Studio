@@ -10,6 +10,7 @@ target_compile_features(multilike-capture-wgc PRIVATE cxx_std_17)
 target_compile_definitions(multilike-capture-wgc PRIVATE
     WIN32_LEAN_AND_MEAN
     NOMINMAX
+    _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
     _WIN32_WINNT=0x0A00
     WINVER=0x0A00
 )
