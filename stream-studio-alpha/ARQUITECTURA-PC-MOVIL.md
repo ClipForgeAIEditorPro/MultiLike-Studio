@@ -131,3 +131,28 @@ Referencia técnica consultada: RootEncoder `MultiStream.kt` (clase experimental
 3. Añadir multistream para destinos que compartan la misma composición/resolución, sin multiplicar el encoder.
 4. Añadir Dual Canvas como dos programas de salida independientes, reutilizando decodificadores cuando sea seguro y usando encoders separados por formato.
 5. Incorporar límites adaptativos de FPS/bitrate y protección térmica; si el teléfono no sostiene ambas salidas, informar y ofrecer degradación controlada en lugar de congelar el directo.
+
+## Adaptador RTMP mult destino aislado (validación pendiente)
+
+Se añadió `RootEncoderMultiDestinationAdapter.kt` sobre la API real de RootEncoder 2.8.2.
+Este adaptador crea un único `MultiStream` para destinos RTMP compatibles con una misma
+composición y codificación. Cada destino recibe su propio `ConnectChecker`, estado, contador
+de reintentos y bitrate informado a la capa de presentación. Las claves RTMP no se envían a
+la interfaz ni se escriben en logs.
+
+El adaptador permanece **aislado y no está conectado a `RtmpCameraStreamService`**. La ruta
+estable de un solo destino no cambia. Antes de integrarlo faltan compilación CI, pruebas del
+ciclo de vida y pruebas físicas en el Motorola.
+
+### Precaución confirmada en RootEncoder 2.8.2
+
+En `MultiStream.stopStream(type, index)`, la biblioteca calcula si debe parar el encoder
+compartido antes de desconectar el cliente seleccionado. Cuando ese cliente es el último activo,
+la comprobación todavía lo ve transmitiendo y no detiene el encoder. El adaptador compensa ese
+orden desconectando primero el destino y llamando después al `stopStream()` compartido solo
+cuando su conjunto de destinos activos queda vacío. Esta compensación debe probarse con:
+parada del último destino, parada de uno entre varios, desconexión inesperada y liberación total.
+
+Los reintentos se limitan por destino usando `RtmpRetryPolicy`; un error terminal de un
+destino no debe detener los demás. Si se requiere un Canvas con otra resolución o relación de
+aspecto, no se debe añadir a este mismo grupo: necesitará otro pipeline/compositor/encoder.
