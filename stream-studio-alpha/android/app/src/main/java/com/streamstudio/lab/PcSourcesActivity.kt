@@ -335,11 +335,22 @@ class PcSourcesActivity : Activity() {
         val belowFpsTarget = progress?.fps?.let { it < expectedFps * 0.9 } == true
         val belowCaptureFpsTarget = progress?.captureFps?.let { it < expectedFps * 0.9 } == true
         val belowRealtime = progress?.speed?.let { it < 0.95 } == true
+        val pipelineLabel = PcCapturePipelineFormatter.label(
+            kind = stream.kind,
+            captureBackend = stream.captureBackend,
+            captureProcessing = stream.captureProcessing
+        )
         val progressText = when {
-            progress == null -> "Rendimiento: esperando métricas de FFmpeg"
-            stale -> "Métricas de salida desactualizadas · última señal hace " +
+            progress == null -> (pipelineLabel?.plus(" · ") ?: "") +
+                "Rendimiento: esperando métricas de FFmpeg"
+            stale -> (pipelineLabel?.plus(" · ") ?: "") +
+                "Métricas de salida desactualizadas · última señal hace " +
                 (progress.ageSeconds ?: 0) + " s"
             else -> buildString {
+                pipelineLabel?.let {
+                    append(it)
+                    append(" · ")
+                }
                 append("Medición de FFmpeg")
                 progress.fps?.let {
                     append(" · salida ")

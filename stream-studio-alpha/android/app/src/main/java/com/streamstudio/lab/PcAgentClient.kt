@@ -32,7 +32,9 @@ internal data class PcActiveStream(
     val streamUrl: String,
     val exitCode: Int?,
     val captureProfile: String,
-    val progress: PcStreamProgress? = null
+    val progress: PcStreamProgress? = null,
+    val captureBackend: String = "unknown",
+    val captureProcessing: String = "default"
 )
 
 internal data class PcSourceStartResult(
@@ -87,7 +89,11 @@ internal object PcAgentClient {
                                 "audio"
                             }
                         ),
-                        progress = PcStreamProgressParser.parse(item.optJSONObject("progress"))
+                        progress = PcStreamProgressParser.parse(item.optJSONObject("progress")),
+                        captureBackend = item.optString("captureBackend", "unknown")
+                            .lowercase(java.util.Locale.ROOT),
+                        captureProcessing = item.optString("captureProcessing", "default")
+                            .lowercase(java.util.Locale.ROOT)
                     )
                 )
             }
