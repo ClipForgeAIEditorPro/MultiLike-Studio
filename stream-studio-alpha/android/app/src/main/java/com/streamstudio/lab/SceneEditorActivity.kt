@@ -69,6 +69,10 @@ class SceneEditorActivity : Activity() {
     private lateinit var additionalDestinationsInput: EditText
     private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
+    private lateinit var undoLayoutButton: Button
+    private lateinit var redoLayoutButton: Button
+    private val layoutHistory = SceneLayoutHistory()
+    private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
     private var screenActive = false
@@ -207,6 +211,31 @@ class SceneEditorActivity : Activity() {
         }
         root.addView(captureHealth)
 
+        val layoutHistoryBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        undoLayoutButton = Button(this).apply {
+            text = "Deshacer"
+            isEnabled = false
+            setOnClickListener { undoSceneLayout() }
+        }
+        redoLayoutButton = Button(this).apply {
+            text = "Rehacer"
+            isEnabled = false
+            setOnClickListener { redoSceneLayout() }
+        }
+        layoutHistoryBar.addView(
+            undoLayoutButton,
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) }
+        )
+        layoutHistoryBar.addView(
+            redoLayoutButton,
+            LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginStart = dp(6) }
+        )
+        root.addView(layoutHistoryBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
+        ).apply { topMargin = dp(6) })
+
         canvas = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             clipChildren = true
@@ -326,7 +355,10 @@ class SceneEditorActivity : Activity() {
             params.height = desiredHeight
             canvas.layoutParams = params
         }
-        layers.forEach { applyLayerLayout(it.frame, it.layout) }
+        layers.forEach { layer ->
+            val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            applyLayerLayout(layer.frame, layout)
+        }
     }
 
     private fun refreshCaptureHealth() {
@@ -396,6 +428,9 @@ class SceneEditorActivity : Activity() {
 
     private fun buildScene(streams: List<PcActiveStream>) {
         releaseLayers()
+        layoutHistory.clear()
+        gestureStartSnapshot = null
+        updateHistoryButtons()
         audioList.removeAllViews()
 
         val active = streams.filter { it.state == "active" }
@@ -922,7 +957,9 @@ class SceneEditorActivity : Activity() {
         layers.add(layer)
         canvas.addView(frame)
         applyLayerLayout(frame, layout)
+        synchronizeLayerStack()
         attachGestures(layer)
+        updateHistoryButtons()
     }
 
     private fun attachGestures(layer: VideoLayer) {
@@ -953,12 +990,14 @@ class SceneEditorActivity : Activity() {
             scaleDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    gestureStartSnapshot = captureLayoutSnapshot()
                     downX = event.rawX
                     downY = event.rawY
                     originX = x
                     originY = y
                     if (!broadcastActive) {
                         view.bringToFront()
+                        synchronizeLayerStack()
                     } else {
                         selectedLiveLayerId = layer.stream.sourceId
                         updateLiveLayerChrome()
@@ -981,12 +1020,86 @@ class SceneEditorActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     flushPendingLiveLayerUpdates()
-                    persistLayouts()
+                    commitLayoutGesture()
                     true
                 }
                 else -> true
             }
         }
+    }
+
+    private fun captureLayoutSnapshot(): Map<String, SceneLayerLayout> {
+        val snapshot = linkedMapOf<String, SceneLayerLayout>()
+        val orderedLayers = layers.sortedBy { canvas.indexOfChild(it.frame) }
+        layers.forEach { layer ->
+            val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            val z = orderedLayers.indexOf(layer).takeIf { it >= 0 } ?: layout.z
+            snapshot[layer.stream.sourceId] = layout.copy(z = z)
+        }
+        return snapshot
+    }
+
+    private fun synchronizeLayerStack() {
+        val orderedLayers = layers.sortedBy { canvas.indexOfChild(it.frame) }
+        orderedLayers.forEachIndexed { index, layer ->
+            layer.frame.elevation = (index + 1) * dp(3).toFloat()
+            val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            layer.frame.tag = layout.copy(z = index)
+        }
+    }
+
+    private fun commitLayoutGesture() {
+        val before = gestureStartSnapshot ?: return
+        gestureStartSnapshot = null
+        val after = captureLayoutSnapshot()
+        layoutHistory.record(before, after)
+        persistLayouts()
+        updateHistoryButtons()
+    }
+
+    private fun updateHistoryButtons() {
+        if (::undoLayoutButton.isInitialized) {
+            undoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canUndo
+            redoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canRedo
+        }
+    }
+
+    private fun undoSceneLayout() {
+        val previous = layoutHistory.undo(captureLayoutSnapshot()) ?: return
+        applyLayoutSnapshot(previous)
+    }
+
+    private fun redoSceneLayout() {
+        val next = layoutHistory.redo(captureLayoutSnapshot()) ?: return
+        applyLayoutSnapshot(next)
+    }
+
+    private fun applyLayoutSnapshot(snapshot: Map<String, SceneLayerLayout>) {
+        layers.forEach { layer ->
+            val stored = snapshot[layer.stream.sourceId] ?: return@forEach
+            val layout = SceneLayoutPolicy.clamp(stored)
+            layer.frame.tag = layout
+            applyLayerLayout(layer.frame, layout)
+        }
+
+        val orderedLayers = layers.sortedBy { layer ->
+            snapshot[layer.stream.sourceId]?.z ?: canvas.indexOfChild(layer.frame)
+        }
+        orderedLayers.forEach { layer ->
+            canvas.removeView(layer.frame)
+            canvas.addView(layer.frame)
+        }
+        synchronizeLayerStack()
+
+        if (broadcastActive) {
+            layers.forEach { layer ->
+                val layout = (layer.frame.tag as? SceneLayerLayout) ?: return@forEach
+                pendingLiveLayouts[layer.stream.sourceId] = layout
+            }
+            flushPendingLiveLayerUpdates()
+        }
+        persistLayouts()
+        updateHistoryButtons()
     }
 
     private fun updateLayer(layer: VideoLayer, x: Float, y: Float, width: Float) {
@@ -1108,6 +1221,7 @@ class SceneEditorActivity : Activity() {
         }
         layers.clear()
         canvas.removeAllViews()
+        updateHistoryButtons()
     }
 
     override fun onStart() {
