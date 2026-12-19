@@ -22,6 +22,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import com.pedro.common.ConnectChecker
 import com.pedro.encoder.input.sources.video.NoVideoSource
+import com.pedro.library.base.StreamBase
+import com.pedro.library.multiple.MultiStream
 import com.pedro.library.rtmp.RtmpStream
 import com.pedro.library.util.streamclient.RtmpStreamClient
 import org.json.JSONObject
@@ -51,8 +53,11 @@ class SceneBroadcastService : Service(), ConnectChecker {
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var stream: RtmpStream? = null
+    private var stream: StreamBase? = null
     private var streamClient: RtmpStreamClient? = null
+    private var multiDestinationAdapter: RootEncoderMultiDestinationAdapter? = null
+    private var multiDestinationCount = 0
+    private var multiLiveCount = 0
     private var audioSource: PcmMixAudioSource? = null
     private val videoPlayers = mutableListOf<ExoPlayer>()
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
@@ -99,6 +104,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
             ACTION_START -> {
                 val endpoint = intent.getStringExtra(EXTRA_ENDPOINT).orEmpty()
                 val config = intent.getStringExtra(EXTRA_SCENE_CONFIG).orEmpty()
+                val destinationsJson = intent.getStringExtra(EXTRA_DESTINATIONS_JSON).orEmpty()
                 val previewSurface = readPreviewSurface(intent)
                 val previewWidth = intent.getIntExtra(EXTRA_PREVIEW_WIDTH, 0)
                 val previewHeight = intent.getIntExtra(EXTRA_PREVIEW_HEIGHT, 0)
@@ -107,7 +113,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
                     return START_NOT_STICKY
                 }
                 try {
-                    startScene(endpoint, config, previewSurface, previewWidth, previewHeight)
+                    startScene(endpoint, config, previewSurface, previewWidth, previewHeight, destinationsJson)
                 } catch (_: Exception) {
                     publishStatus("No se pudo preparar la escena. Revisa fuentes y destino.")
                     stopSceneAfterFailure()
@@ -141,46 +147,94 @@ class SceneBroadcastService : Service(), ConnectChecker {
         configJson: String,
         previewSurface: Surface?,
         previewWidth: Int,
-        previewHeight: Int
+        previewHeight: Int,
+        destinationsJson: String
     ) {
         // Keep destination validation independent from the encoder implementation.
         // The endpoint can contain a private stream key; never include it in logs/status.
-        val primaryDestination = BroadcastDestination(
-            id = "primary",
-            displayName = "Destino principal",
-            endpoint = endpoint
-        )
-        BroadcastDestinationPolicy.validate(listOf(primaryDestination))
+        val destinations = parseBroadcastDestinations(destinationsJson, endpoint)
+        BroadcastDestinationPolicy.validate(destinations)
+        val useMultiDestination = destinations.size > 1
         stopPipelineOnly()
 
         val request = parseSceneRequest(configJson)
-        reconnectAllowed = true
+        reconnectAllowed = !useMultiDestination
         reconnectAttempts = 0
         terminalFailure = false
+        multiDestinationCount = if (useMultiDestination) destinations.size else 0
+        multiLiveCount = 0
 
         var selectedProfile: RtmpVideoProfile? = null
         for (profile in RtmpVideoProfilePolicy.candidates()) {
             val source = PcmMixAudioSource()
-            val candidate = RtmpStream(applicationContext, this, NoVideoSource(), source)
-            val videoReady = runCatching {
-                candidate.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
-            }.getOrDefault(false)
-            val audioReady = videoReady && runCatching {
-                candidate.prepareAudio(48_000, true, 128_000, false, false)
-            }.getOrDefault(false)
+            if (useMultiDestination) {
+                val adapter = RootEncoderMultiDestinationAdapter(
+                    applicationContext,
+                    destinations,
+                    NoVideoSource(),
+                    source,
+                    object : RootEncoderMultiDestinationAdapter.Listener {
+                        override fun onDestinationStatus(status: DestinationStatus) {
+                            mainHandler.post {
+                                val snapshot = multiDestinationAdapter?.snapshot().orEmpty()
+                                multiLiveCount = snapshot.count { it.state == DestinationState.LIVE }
+                                val failed = snapshot.count { it.state == DestinationState.FAILED }
+                                val connecting = snapshot.count {
+                                    it.state == DestinationState.CONNECTING ||
+                                        it.state == DestinationState.RETRYING
+                                }
+                                val message = when {
+                                    multiLiveCount == multiDestinationCount ->
+                                        "EN DIRECTO · $multiLiveCount/$multiDestinationCount destinos activos"
+                                    multiLiveCount > 0 ->
+                                        "EN DIRECTO · $multiLiveCount/$multiDestinationCount · $failed con error · $connecting conectando"
+                                    else ->
+                                        "Conectando destinos · $connecting pendientes · $failed con error"
+                                }
+                                publishStatus(message)
+                            }
+                        }
 
-            if (videoReady && audioReady) {
-                stream = candidate
-                audioSource = source
-                selectedProfile = profile
-                break
+                        override fun onDestinationBitrate(destinationId: String, bitrateKbps: Long) {
+                            // Keep aggregate status stable; destination bitrate is tracked by the adapter.
+                        }
+                    }
+                )
+                val videoReady = runCatching {
+                    adapter.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
+                }.getOrDefault(false)
+                val audioReady = videoReady && runCatching {
+                    adapter.prepareAudio(48_000, true, 128_000, false, false)
+                }.getOrDefault(false)
+                if (videoReady && audioReady) {
+                    multiDestinationAdapter = adapter
+                    stream = adapter.streamBase
+                    audioSource = source
+                    selectedProfile = profile
+                    break
+                }
+                runCatching { adapter.release() }
+            } else {
+                val candidate = RtmpStream(applicationContext, this, NoVideoSource(), source)
+                val videoReady = runCatching {
+                    candidate.prepareVideo(profile.width, profile.height, profile.videoBitrate, profile.fps)
+                }.getOrDefault(false)
+                val audioReady = videoReady && runCatching {
+                    candidate.prepareAudio(48_000, true, 128_000, false, false)
+                }.getOrDefault(false)
+                if (videoReady && audioReady) {
+                    stream = candidate
+                    audioSource = source
+                    selectedProfile = profile
+                    break
+                }
+                runCatching { candidate.release() }
             }
-            runCatching { candidate.release() }
         }
 
         val profile = selectedProfile ?: throw IllegalStateException("No compatible video/audio encoder profile.")
         val current = stream ?: throw IllegalStateException("Scene encoder is missing.")
-        configureRtmpClient(current)
+        if (!useMultiDestination) configureRtmpClient(current as RtmpStream)
         current.getGlInterface().setForceRender(true, profile.fps)
 
         audioSource?.setSourceVolume("microphone", request.microphoneVolume)
@@ -203,8 +257,16 @@ class SceneBroadcastService : Service(), ConnectChecker {
             }
         }
 
-        publishStatus("Enviando escena al servidor RTMP…")
-        current.startStream(primaryDestination.endpoint)
+        if (useMultiDestination) {
+            publishStatus("Iniciando ${destinations.size} destinos RTMP…")
+            destinations.forEach { destination ->
+                multiDestinationAdapter?.startDestination(destination.id)
+                    ?: throw IllegalStateException("Multi-destination engine unavailable.")
+            }
+        } else {
+            publishStatus("Enviando escena al servidor RTMP…")
+            current.startStream(destinations.single().endpoint)
+        }
         if (previewSurface != null) {
             attachOutputPreview(previewSurface, previewWidth, previewHeight)
         }
@@ -289,6 +351,31 @@ class SceneBroadcastService : Service(), ConnectChecker {
         sendBroadcast(
             Intent(ACTION_PREVIEW_FAILED).apply { setPackage(packageName) }
         )
+    }
+
+    private fun parseBroadcastDestinations(json: String, fallbackEndpoint: String): List<BroadcastDestination> {
+        if (json.isBlank()) {
+            return listOf(
+                BroadcastDestination(
+                    id = "primary",
+                    displayName = "Destino principal",
+                    endpoint = fallbackEndpoint
+                )
+            )
+        }
+        val array = org.json.JSONArray(json)
+        require(array.length() in 2..BroadcastDestinationPolicy.MAX_DESTINATIONS) {
+            "Multi-destination mode requires between two and four destinations."
+        }
+        return List(array.length()) { index ->
+            val item = array.getJSONObject(index)
+            BroadcastDestination(
+                id = item.getString("id"),
+                displayName = item.getString("displayName"),
+                endpoint = item.getString("endpoint"),
+                outputGroupId = item.optString("outputGroupId", "program-main")
+            )
+        }
     }
 
     private fun parseSceneRequest(json: String): SceneRequest {
@@ -467,11 +554,17 @@ class SceneBroadcastService : Service(), ConnectChecker {
         audioReceivers.clear()
         surfaceFilters.clear()
         surfaceFiltersBySource.clear()
-        runCatching { stream?.stopStream() }
-        runCatching { stream?.release() }
+        multiDestinationAdapter?.let { adapter -> runCatching { adapter.release() } }
+        multiDestinationAdapter = null
+        if (stream != null && stream !is MultiStream) {
+            runCatching { stream?.stopStream() }
+            runCatching { stream?.release() }
+        }
         stream = null
         streamClient = null
         audioSource = null
+        multiDestinationCount = 0
+        multiLiveCount = 0
     }
 
     private fun stopScene() {
@@ -644,6 +737,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
         const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
+        const val EXTRA_DESTINATIONS_JSON = "scene.destinations.json"
         const val EXTRA_SCENE_CONFIG = "scene.config.json"
         const val EXTRA_SOURCE_KIND = "scene.audio.kind"
         const val EXTRA_VOLUME = "scene.audio.volume"
