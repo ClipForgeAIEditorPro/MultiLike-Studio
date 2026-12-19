@@ -59,6 +59,8 @@ namespace {
 
     struct ReadbackSlot {
         com_ptr<ID3D11Texture2D> texture;
+        com_ptr<ID3D11Texture2D> processInputTexture;
+        com_ptr<ID3D11VideoProcessorInputView> inputView;
         com_ptr<ID3D11Texture2D> processTexture;
         com_ptr<ID3D11VideoProcessorOutputView> outputView;
         com_ptr<ID3D11Query> completion;
@@ -268,7 +270,7 @@ namespace {
         inputDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         inputDesc.SampleDesc.Count = 1;
         inputDesc.Usage = D3D11_USAGE_DEFAULT;
-        inputDesc.BindFlags = 0;
+        inputDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
         inputDesc.CPUAccessFlags = 0;
 
         com_ptr<ID3D11Texture2D> probeInputTexture;
@@ -466,6 +468,32 @@ namespace {
                 &stagingDesc, nullptr, slot.texture.put()
             ));
             if (useGpuScale) {
+                D3D11_TEXTURE2D_DESC processInputDesc{};
+                processInputDesc.Width = static_cast<UINT>(options.width);
+                processInputDesc.Height = static_cast<UINT>(options.height);
+                processInputDesc.MipLevels = 1;
+                processInputDesc.ArraySize = 1;
+                processInputDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+                processInputDesc.SampleDesc.Count = 1;
+                processInputDesc.Usage = D3D11_USAGE_DEFAULT;
+                processInputDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
+                processInputDesc.CPUAccessFlags = 0;
+                processInputDesc.MiscFlags = 0;
+                check_hresult(d3dDevice->CreateTexture2D(
+                    &processInputDesc, nullptr, slot.processInputTexture.put()
+                ));
+
+                D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDesc{};
+                inputViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+                inputViewDesc.Texture2D.MipSlice = 0;
+                inputViewDesc.Texture2D.ArraySlice = 0;
+                check_hresult(videoProcessor.device->CreateVideoProcessorInputView(
+                    slot.processInputTexture.get(),
+                    videoProcessor.enumerator.get(),
+                    &inputViewDesc,
+                    slot.inputView.put()
+                ));
+
                 D3D11_TEXTURE2D_DESC processDesc = stagingDesc;
                 processDesc.Usage = D3D11_USAGE_DEFAULT;
                 processDesc.BindFlags = D3D11_BIND_RENDER_TARGET;
@@ -571,21 +599,15 @@ namespace {
                         }
 
                         if (useGpuScale) {
-                            D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDesc{};
-                            inputViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
-                            inputViewDesc.Texture2D.MipSlice = 0;
-                            inputViewDesc.Texture2D.ArraySlice = 0;
-                            com_ptr<ID3D11VideoProcessorInputView> inputView;
-                            check_hresult(videoProcessor.device->CreateVideoProcessorInputView(
-                                source.get(),
-                                videoProcessor.enumerator.get(),
-                                &inputViewDesc,
-                                inputView.put()
-                            ));
-
+                            // Copy WGC's surface into a processor-compatible
+                            // DEFAULT texture. The input view is created once per
+                            // readback slot and reused for every captured frame.
+                            context->CopyResource(
+                                freeSlot->processInputTexture.get(), source.get()
+                            );
                             D3D11_VIDEO_PROCESSOR_STREAM stream{};
                             stream.Enable = TRUE;
-                            stream.pInputSurface = inputView.get();
+                            stream.pInputSurface = freeSlot->inputView.get();
                             check_hresult(videoProcessor.context->VideoProcessorBlt(
                                 videoProcessor.processor.get(),
                                 freeSlot->outputView.get(),
