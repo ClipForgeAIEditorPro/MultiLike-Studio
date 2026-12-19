@@ -44,7 +44,7 @@ class ScenePresetStoreTest {
 
     @Test
     fun encodeDecodeRoundTripPreservesEveryLayerPropertyAndAudioLevel() {
-        val original = preset()
+        val original = ScenePresetStore.completeCanvasCompositions(preset())
         val decoded = ScenePresetStore.decode(ScenePresetStore.encode(listOf(original)))
         assertEquals(listOf(original), decoded)
     }
@@ -138,6 +138,110 @@ class ScenePresetStoreTest {
         val remaining = ScenePresetStore.delete(list, "scene-1")
         assertEquals(listOf("scene-2"), remaining.map { it.id })
         assertFalse(remaining.any { it.name == "Gameplay" })
+    }
+
+    @Test
+    fun portraitAndLandscapeCompositionsHaveIndependentGeometry() {
+        val saved = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val landscape = saved.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.LANDSCAPE_16_9
+        }
+        val portrait = saved.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val landscapeGame = landscape.layers.single { it.sourceId == "window-1" }
+        val portraitGame = portrait.layers.single { it.sourceId == "window-1" }
+        val portraitCamera = portrait.layers.single { it.sourceId == "camera-1" }
+
+        assertEquals(0.72f, landscapeGame.width, 0.0001f)
+        assertEquals(1f, portraitGame.width, 0f)
+        assertEquals(1f, portraitGame.height, 0f)
+        assertTrue(portraitGame.x != landscapeGame.x || portraitGame.width != landscapeGame.width)
+        assertEquals(
+            SceneCanvasCompositionPolicy.PORTRAIT_OVERLAY_WIDTH,
+            portraitCamera.width,
+            0.0001f
+        )
+        assertEquals(
+            portraitCamera.width * SceneCanvasProfile.PORTRAIT_9_16.aspectRatio /
+                SceneCanvasCompositionPolicy.DEFAULT_SOURCE_ASPECT,
+            portraitCamera.height,
+            0.0001f
+        )
+    }
+
+    @Test
+    fun updatingHorizontalLayoutPreservesSavedPortraitComposition() {
+        val initial = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val portraitBefore = initial.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val changedLayout = gameLayout.copy(x = 0.22f, width = 0.64f)
+        val candidate = preset(layers = listOf(
+            ScenePresetLayer("window-1", "window", "Juego", changedLayout),
+            ScenePresetLayer("camera-1", "camera", "Webcam", cameraLayout)
+        ))
+        val updated = ScenePresetStore.upsert(listOf(initial), candidate).single()
+        val portraitAfter = updated.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val landscapeAfter = updated.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.LANDSCAPE_16_9
+        }
+
+        assertEquals(portraitBefore, portraitAfter)
+        assertEquals(0.22f, landscapeAfter.layers.single { it.sourceId == "window-1" }.x, 0.0001f)
+    }
+
+    @Test
+    fun schemaV1LibraryMigratesToBothCanvasFormats() {
+        val legacy = """{"schemaVersion":1,"presets":[{"id":"scene-1","name":"Gameplay","updatedAtEpochMillis":1765000000000,"layers":[{"sourceId":"window-1","kind":"window","displayName":"Juego","x":0.08,"y":0.12,"width":0.72,"z":0,"locked":true,"visible":true,"opacity":0.84,"rotationDegrees":0,"cropZoom":1.0,"cropPanX":0.0,"cropPanY":0.0},{"sourceId":"camera-1","kind":"camera","displayName":"Webcam","x":0.65,"y":0.50,"width":0.25,"z":1,"locked":false,"visible":false,"opacity":0.42,"rotationDegrees":90,"cropZoom":1.0,"cropPanX":0.0,"cropPanY":0.0}]}]}"""
+        val migrated = ScenePresetStore.decode(legacy).single()
+
+        assertEquals(2, migrated.canvasCompositions.size)
+        assertTrue(migrated.canvasCompositions.any { it.profile == SceneCanvasProfile.LANDSCAPE_16_9 })
+        assertTrue(migrated.canvasCompositions.any { it.profile == SceneCanvasProfile.PORTRAIT_9_16 })
+        assertEquals(1f, migrated.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }.layers.first { it.sourceId == "window-1" }.width, 0f)
+    }
+
+    @Test
+    fun portraitFillCropUsesAspectRatioAndAllowsUserPanInsideSafeWindow() {
+        val fill = SceneCanvasCropPolicy.geometry(
+            sourceAspectRatio = 16f / 9f,
+            frameAspectRatio = 9f / 16f
+        )
+        assertEquals(256f / 81f, fill.scaleX, 0.0001f)
+        assertEquals(1f, fill.scaleY, 0f)
+        assertEquals(0f, fill.centerX, 0f)
+
+        val panned = SceneCanvasCropPolicy.geometry(
+            sourceAspectRatio = 16f / 9f,
+            frameAspectRatio = 9f / 16f,
+            crop = SceneCropState(zoom = 2f, panX = 1f)
+        )
+        assertTrue(panned.scaleX > fill.scaleX)
+        assertTrue(panned.centerX > 0f)
+        assertTrue(panned.centerX < 1f / fill.scaleX)
+    }
+
+    @Test
+    fun resolveCanvasLayoutsPrefersExactSourceAndUsesOnlyUniqueKindFallback() {
+        val stored = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val portrait = stored.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val resolved = ScenePresetStore.resolveCanvasLayouts(
+            portrait,
+            listOf(
+                ScenePresetActiveLayer("new-window", "window"),
+                ScenePresetActiveLayer("camera-1", "camera")
+            )
+        )
+        assertEquals(2, resolved.size)
+        assertTrue(resolved.containsKey("new-window"))
+        assertTrue(resolved.containsKey("camera-1"))
     }
 
     private fun assertFails(block: () -> Unit) {

@@ -16,7 +16,8 @@ internal data class ScenePreset(
     val updatedAtEpochMillis: Long,
     val layers: List<ScenePresetLayer>,
     val microphoneVolumePercent: Int = 100,
-    val systemAudioVolumePercent: Int = 100
+    val systemAudioVolumePercent: Int = 100,
+    val canvasCompositions: List<SceneCanvasComposition> = emptyList()
 )
 
 internal data class ScenePresetActiveLayer(val sourceId: String, val kind: String)
@@ -25,7 +26,7 @@ internal data class ScenePresetActiveLayer(val sourceId: String, val kind: Strin
 internal object ScenePresetStore {
     const val MAX_PRESETS = 12
     const val MAX_NAME_LENGTH = 32
-    private const val SCHEMA_VERSION = 1
+    private const val SCHEMA_VERSION = 2
     private val supportedKinds = setOf("window", "camera")
 
     fun normalizeName(raw: String): String {
@@ -38,15 +39,15 @@ internal object ScenePresetStore {
 
     fun upsert(existing: List<ScenePreset>, candidate: ScenePreset): List<ScenePreset> {
         validateCollection(existing)
-        val safe = candidate.copy(
+        val normalized = candidate.copy(
             name = normalizeName(candidate.name),
             layers = candidate.layers.map { it.copy(layout = SceneLayoutPolicy.clamp(it.layout)) },
             microphoneVolumePercent = candidate.microphoneVolumePercent.coerceIn(0, 100),
             systemAudioVolumePercent = candidate.systemAudioVolumePercent.coerceIn(0, 100)
         )
-        validatePreset(safe)
-        val idIndex = existing.indexOfFirst { it.id == safe.id }
-        val nameIndex = existing.indexOfFirst { it.name.equals(safe.name, ignoreCase = true) }
+        validatePreset(normalized)
+        val idIndex = existing.indexOfFirst { it.id == normalized.id }
+        val nameIndex = existing.indexOfFirst { it.name.equals(normalized.name, ignoreCase = true) }
         require(idIndex < 0 || nameIndex < 0 || idIndex == nameIndex) {
             "Ya existe otra escena con ese nombre."
         }
@@ -58,6 +59,8 @@ internal object ScenePresetStore {
         if (replaceIndex < 0) require(existing.size < MAX_PRESETS) {
             "Has alcanzado el límite de $MAX_PRESETS escenas guardadas."
         }
+        val previous = existing.getOrNull(replaceIndex)
+        val safe = completeCanvasCompositions(normalized, previous)
         return existing.toMutableList().apply {
             if (replaceIndex >= 0) this[replaceIndex] = safe.copy(id = this[replaceIndex].id)
             else add(safe)
@@ -70,9 +73,10 @@ internal object ScenePresetStore {
     }
 
     fun encode(presets: List<ScenePreset>): String {
-        validateCollection(presets)
+        val completePresets = presets.map { completeCanvasCompositions(it) }
+        validateCollection(completePresets)
         val items = JSONArray()
-        presets.forEach { preset ->
+        completePresets.forEach { preset ->
             val layerItems = JSONArray()
             preset.layers.forEach { layer ->
                 val layout = SceneLayoutPolicy.clamp(layer.layout)
@@ -94,6 +98,10 @@ internal object ScenePresetStore {
                         .put("cropPanY", layout.crop.panY)
                 )
             }
+            val canvasItems = JSONArray()
+            preset.canvasCompositions.forEach { composition ->
+                canvasItems.put(encodeCanvasComposition(composition))
+            }
             items.put(
                 JSONObject()
                     .put("id", preset.id)
@@ -102,6 +110,7 @@ internal object ScenePresetStore {
                     .put("microphoneVolumePercent", preset.microphoneVolumePercent)
                     .put("systemAudioVolumePercent", preset.systemAudioVolumePercent)
                     .put("layers", layerItems)
+                    .put("canvasCompositions", canvasItems)
             )
         }
         return JSONObject().put("schemaVersion", SCHEMA_VERSION).put("presets", items).toString()
@@ -109,7 +118,8 @@ internal object ScenePresetStore {
 
     fun decode(raw: String): List<ScenePreset> {
         val root = JSONObject(raw)
-        require(root.optInt("schemaVersion", -1) == SCHEMA_VERSION) {
+        val schemaVersion = root.optInt("schemaVersion", -1)
+        require(schemaVersion in 1..SCHEMA_VERSION) {
             "La biblioteca de escenas usa una versión que esta aplicación no reconoce."
         }
         val items = root.optJSONArray("presets")
@@ -161,6 +171,14 @@ internal object ScenePresetStore {
                 require(layers.map { it.sourceId }.distinct().size == layers.size) {
                     "Una escena contiene una fuente repetida."
                 }
+                val canvasCompositions = if (schemaVersion >= 2) {
+                    decodeCanvasCompositions(
+                        item.optJSONArray("canvasCompositions")
+                            ?: throw IllegalArgumentException("Faltan los lienzos de una escena.")
+                    )
+                } else {
+                    emptyList()
+                }
                 add(
                     ScenePreset(
                         id = item.optString("id", ""),
@@ -168,13 +186,15 @@ internal object ScenePresetStore {
                         updatedAtEpochMillis = item.optLong("updatedAtEpochMillis", 0L),
                         layers = layers,
                         microphoneVolumePercent = item.optInt("microphoneVolumePercent", 100).coerceIn(0, 100),
-                        systemAudioVolumePercent = item.optInt("systemAudioVolumePercent", 100).coerceIn(0, 100)
+                        systemAudioVolumePercent = item.optInt("systemAudioVolumePercent", 100).coerceIn(0, 100),
+                        canvasCompositions = canvasCompositions
                     )
                 )
             }
         }
-        validateCollection(decoded)
-        return decoded
+        val migrated = decoded.map { completeCanvasCompositions(it) }
+        validateCollection(migrated)
+        return migrated
     }
 
     fun resolveLayouts(
@@ -205,6 +225,143 @@ internal object ScenePresetStore {
         return resolved
     }
 
+    internal fun completeCanvasCompositions(
+        preset: ScenePreset,
+        previous: ScenePreset? = null
+    ): ScenePreset {
+        val defaults = SceneCanvasCompositionPolicy.defaultCompositions(preset.layers)
+            .associateBy { it.profile }
+        val incoming = preset.canvasCompositions.associateBy { it.profile }
+        val previousCompositions = previous?.canvasCompositions?.associateBy { it.profile }.orEmpty()
+
+        val landscape = incoming[SceneCanvasProfile.LANDSCAPE_16_9]
+            ?: defaults.getValue(SceneCanvasProfile.LANDSCAPE_16_9)
+        // An editor update currently edits the horizontal canvas. Preserve the
+        // separately saved portrait layout rather than recreating it from 16:9.
+        val portrait = incoming[SceneCanvasProfile.PORTRAIT_9_16]
+            ?: previousCompositions[SceneCanvasProfile.PORTRAIT_9_16]
+            ?: defaults.getValue(SceneCanvasProfile.PORTRAIT_9_16)
+
+        return preset.copy(
+            canvasCompositions = listOf(
+                SceneCanvasCompositionPolicy.clamp(landscape),
+                SceneCanvasCompositionPolicy.clamp(portrait)
+            )
+        )
+    }
+
+    private fun encodeCanvasComposition(composition: SceneCanvasComposition): JSONObject {
+        val safe = SceneCanvasCompositionPolicy.clamp(composition)
+        val layers = JSONArray()
+        safe.layers.forEach { layer ->
+            layers.put(
+                JSONObject()
+                    .put("sourceId", layer.sourceId)
+                    .put("kind", layer.kind)
+                    .put("displayName", layer.displayName)
+                    .put("x", layer.x)
+                    .put("y", layer.y)
+                    .put("width", layer.width)
+                    .put("height", layer.height)
+                    .put("z", layer.z)
+                    .put("locked", layer.locked)
+                    .put("visible", layer.visible)
+                    .put("opacity", layer.opacity)
+                    .put("rotationDegrees", layer.rotationDegrees)
+                    .put("sourceAspectRatio", layer.sourceAspectRatio)
+                    .put("cropZoom", layer.crop.zoom)
+                    .put("cropPanX", layer.crop.panX)
+                    .put("cropPanY", layer.crop.panY)
+            )
+        }
+        return JSONObject()
+            .put("profile", safe.profile.id)
+            .put("layers", layers)
+    }
+
+    private fun decodeCanvasCompositions(items: JSONArray): List<SceneCanvasComposition> {
+        require(items.length() == 2) { "Una escena debe guardar ambos lienzos." }
+        val decoded = buildList {
+            for (index in 0 until items.length()) {
+                val item = items.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Hay un lienzo dañado en una escena.")
+                val profile = SceneCanvasProfile.fromId(item.optString("profile", ""))
+                val entries = item.optJSONArray("layers")
+                    ?: throw IllegalArgumentException("Un lienzo no contiene sus capas.")
+                require(entries.length() in 1..2) { "Un lienzo debe contener una o dos capas." }
+                val layers = buildList {
+                    for (layerIndex in 0 until entries.length()) {
+                        val entry = entries.optJSONObject(layerIndex)
+                            ?: throw IllegalArgumentException("Hay una capa dañada en un lienzo.")
+                        add(
+                            SceneCanvasLayerLayout(
+                                sourceId = entry.optString("sourceId", ""),
+                                kind = entry.optString("kind", ""),
+                                displayName = entry.optString("displayName", ""),
+                                x = entry.optDouble("x", 0.0).toFloat(),
+                                y = entry.optDouble("y", 0.0).toFloat(),
+                                width = entry.optDouble("width", 0.30).toFloat(),
+                                height = entry.optDouble("height", 0.20).toFloat(),
+                                z = entry.optInt("z", 0),
+                                locked = entry.optBoolean("locked", false),
+                                visible = entry.optBoolean("visible", true),
+                                opacity = entry.optDouble("opacity", 1.0).toFloat(),
+                                rotationDegrees = entry.optInt("rotationDegrees", 0),
+                                sourceAspectRatio = entry.optDouble(
+                                    "sourceAspectRatio",
+                                    SceneCanvasCompositionPolicy.DEFAULT_SOURCE_ASPECT.toDouble()
+                                ).toFloat(),
+                                crop = SceneCropState(
+                                    zoom = entry.optDouble("cropZoom", 1.0).toFloat(),
+                                    panX = entry.optDouble("cropPanX", 0.0).toFloat(),
+                                    panY = entry.optDouble("cropPanY", 0.0).toFloat()
+                                )
+                            )
+                        )
+                    }
+                }
+                add(SceneCanvasCompositionPolicy.clamp(SceneCanvasComposition(profile, layers)))
+            }
+        }
+        require(decoded.map { it.profile }.distinct().size == decoded.size) {
+            "Una escena contiene perfiles de lienzo repetidos."
+        }
+        require(decoded.map { it.profile }.toSet() == SceneCanvasProfile.entries.toSet()) {
+            "Una escena debe contener un lienzo horizontal y uno vertical."
+        }
+        return decoded
+    }
+
+    fun resolveCanvasLayouts(
+        composition: SceneCanvasComposition,
+        activeLayers: List<ScenePresetActiveLayer>
+    ): Map<String, SceneCanvasLayerLayout> {
+        val saved = SceneCanvasCompositionPolicy.clamp(composition).layers.toMutableList()
+        val active = activeLayers.toMutableList()
+        val resolved = linkedMapOf<String, SceneCanvasLayerLayout>()
+        activeLayers.forEach { current ->
+            val index = saved.indexOfFirst {
+                it.sourceId == current.sourceId && it.kind == current.kind
+            }
+            if (index >= 0) {
+                resolved[current.sourceId] = saved.removeAt(index)
+                active.removeAll { it.sourceId == current.sourceId }
+            }
+        }
+        val kinds = (saved.map { it.kind } + active.map { it.kind }).distinct()
+        kinds.forEach { kind ->
+            val savedOfKind = saved.filter { it.kind == kind }
+            val activeOfKind = active.filter { it.kind == kind }
+            if (savedOfKind.size == 1 && activeOfKind.size == 1) {
+                val current = activeOfKind.single()
+                resolved[current.sourceId] = savedOfKind.single().copy(sourceId = current.sourceId)
+                saved.remove(savedOfKind.single())
+                active.remove(current)
+            }
+        }
+        return resolved
+    }
+
     private fun validateCollection(presets: List<ScenePreset>) {
         require(presets.size <= MAX_PRESETS) { "Has alcanzado el límite de escenas guardadas." }
         require(presets.map { it.id }.distinct().size == presets.size) {
@@ -228,6 +385,17 @@ internal object ScenePresetStore {
             require(layer.sourceId.isNotBlank() && layer.sourceId.length <= 256)
             require(layer.kind in supportedKinds)
             require(layer.displayName.isNotBlank() && layer.displayName.length <= 128)
+        }
+        if (preset.canvasCompositions.isNotEmpty()) {
+            require(preset.canvasCompositions.size == 2)
+            require(preset.canvasCompositions.map { it.profile }.toSet() == SceneCanvasProfile.entries.toSet())
+            val expectedSources = preset.layers.map { it.sourceId }.toSet()
+            preset.canvasCompositions.forEach { composition ->
+                val safe = SceneCanvasCompositionPolicy.clamp(composition)
+                require(safe.layers.map { it.sourceId }.toSet() == expectedSources) {
+                    "Los lienzos de una escena deben contener las mismas fuentes."
+                }
+            }
         }
     }
 }
