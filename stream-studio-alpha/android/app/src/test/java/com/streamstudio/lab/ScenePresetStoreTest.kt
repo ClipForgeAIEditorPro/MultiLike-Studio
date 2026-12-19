@@ -194,6 +194,90 @@ class ScenePresetStoreTest {
     }
 
     @Test
+    fun replacingAUniqueSourceKindRebindsPortraitLayoutWithoutStaleIds() {
+        val original = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val oldPortrait = original.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val customCamera = oldPortrait.layers.single { it.sourceId == "camera-1" }
+            .copy(x = 0.51f, y = 0.22f, width = 0.34f)
+
+        val changedSources = preset(layers = listOf(
+            ScenePresetLayer("window-1", "window", "Juego", gameLayout),
+            ScenePresetLayer("camera-new", "camera", "Webcam nueva", cameraLayout)
+        ))
+        val updated = ScenePresetStore.upsert(
+            listOf(original),
+            changedSources.copy(
+                canvasCompositions = listOf(
+                    oldPortrait.copy(layers = listOf(
+                        oldPortrait.layers.single { it.sourceId == "window-1" },
+                        customCamera
+                    ))
+                )
+            )
+        ).single()
+        val portrait = updated.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+
+        assertEquals(setOf("window-1", "camera-new"), portrait.layers.map { it.sourceId }.toSet())
+        val reboundCamera = portrait.layers.single { it.sourceId == "camera-new" }
+        assertEquals("Webcam nueva", reboundCamera.displayName)
+        assertEquals(0.51f, reboundCamera.x, 0.0001f)
+        assertEquals(0.22f, reboundCamera.y, 0.0001f)
+    }
+
+    @Test
+    fun ambiguousReplacementDoesNotGuessBetweenSameKindSources() {
+        val original = ScenePresetStore.upsert(emptyList(), preset()).single()
+        val savedPortrait = original.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+        val twoWindows = preset(layers = listOf(
+            ScenePresetLayer("window-new-1", "window", "Juego 1", gameLayout),
+            ScenePresetLayer("window-new-2", "window", "Juego 2", cameraLayout)
+        ))
+        val updated = ScenePresetStore.upsert(
+            listOf(original),
+            twoWindows.copy(canvasCompositions = listOf(savedPortrait))
+        ).single()
+        val portrait = updated.canvasCompositions.single {
+            it.profile == SceneCanvasProfile.PORTRAIT_9_16
+        }
+
+        assertEquals(setOf("window-new-1", "window-new-2"), portrait.layers.map { it.sourceId }.toSet())
+        assertFalse(portrait.layers.any { it.sourceId == "window-1" || it.sourceId == "camera-1" })
+    }
+
+    @Test
+    fun rotatedLayerAspectUsesItsAlreadyRotatedCanvasBounds() {
+        val layout = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.3f, y = 0.2f, width = 0.3f, z = 0, rotationDegrees = 90)
+        )
+        val bounds = SceneLayoutPolicy.bounds(layout)
+        val rotatedLayer = SceneCanvasLayerLayout(
+            sourceId = "window-1",
+            kind = "window",
+            displayName = "Juego",
+            x = layout.x,
+            y = layout.y,
+            width = bounds.width,
+            height = bounds.height,
+            z = 0,
+            rotationDegrees = 90
+        )
+        assertEquals(
+            9f / 16f,
+            SceneCanvasCompositionPolicy.frameAspectRatio(
+                SceneCanvasProfile.LANDSCAPE_16_9,
+                rotatedLayer
+            ),
+            0.0001f
+        )
+    }
+
+    @Test
     fun schemaV1LibraryMigratesToBothCanvasFormats() {
         val legacy = """{"schemaVersion":1,"presets":[{"id":"scene-1","name":"Gameplay","updatedAtEpochMillis":1765000000000,"layers":[{"sourceId":"window-1","kind":"window","displayName":"Juego","x":0.08,"y":0.12,"width":0.72,"z":0,"locked":true,"visible":true,"opacity":0.84,"rotationDegrees":0,"cropZoom":1.0,"cropPanX":0.0,"cropPanY":0.0},{"sourceId":"camera-1","kind":"camera","displayName":"Webcam","x":0.65,"y":0.50,"width":0.25,"z":1,"locked":false,"visible":false,"opacity":0.42,"rotationDegrees":90,"cropZoom":1.0,"cropPanX":0.0,"cropPanY":0.0}]}]}"""
         val migrated = ScenePresetStore.decode(legacy).single()

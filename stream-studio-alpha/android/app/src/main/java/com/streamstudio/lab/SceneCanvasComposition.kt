@@ -154,12 +154,10 @@ internal object SceneCanvasCompositionPolicy {
         profile: SceneCanvasProfile,
         layer: SceneCanvasLayerLayout
     ): Float {
-        val unrotated = layer.width / layer.height * profile.aspectRatio
-        return if (layer.rotationDegrees == 90 || layer.rotationDegrees == 270) {
-            1f / unrotated
-        } else {
-            unrotated
-        }
+        // width/height are the visible bounds after rotation, already expressed
+        // in normalized canvas coordinates. Multiplying by the canvas ratio yields
+        // the physical frame aspect; inverting again would undo the rotation twice.
+        return layer.width / layer.height * profile.aspectRatio
     }
 
     private fun createPortraitDefaults(

@@ -235,11 +235,16 @@ internal object ScenePresetStore {
         val previousCompositions = previous?.canvasCompositions?.associateBy { it.profile }.orEmpty()
 
         val landscape = incoming[SceneCanvasProfile.LANDSCAPE_16_9]
+            ?.let { remapCanvasComposition(it, preset.layers, defaults.getValue(it.profile)) }
             ?: defaults.getValue(SceneCanvasProfile.LANDSCAPE_16_9)
         // An editor update currently edits the horizontal canvas. Preserve the
         // separately saved portrait layout rather than recreating it from 16:9.
-        val portrait = incoming[SceneCanvasProfile.PORTRAIT_9_16]
+        // Rebind its layers to the active source IDs; an old webcam ID must never
+        // survive a source replacement inside the preset.
+        val portraitSource = incoming[SceneCanvasProfile.PORTRAIT_9_16]
             ?: previousCompositions[SceneCanvasProfile.PORTRAIT_9_16]
+        val portrait = portraitSource
+            ?.let { remapCanvasComposition(it, preset.layers, defaults.getValue(it.profile)) }
             ?: defaults.getValue(SceneCanvasProfile.PORTRAIT_9_16)
 
         return preset.copy(
@@ -248,6 +253,55 @@ internal object ScenePresetStore {
                 SceneCanvasCompositionPolicy.clamp(portrait)
             )
         )
+    }
+
+    private fun remapCanvasComposition(
+        saved: SceneCanvasComposition,
+        currentLayers: List<ScenePresetLayer>,
+        defaults: SceneCanvasComposition
+    ): SceneCanvasComposition {
+        val savedRemaining = SceneCanvasCompositionPolicy.clamp(saved).layers.toMutableList()
+        val currentRemaining = currentLayers.toMutableList()
+        val rebound = linkedMapOf<String, SceneCanvasLayerLayout>()
+
+        currentLayers.forEach { current ->
+            val index = savedRemaining.indexOfFirst {
+                it.sourceId == current.sourceId && it.kind == current.kind
+            }
+            if (index >= 0) {
+                val old = savedRemaining.removeAt(index)
+                currentRemaining.removeAll { it.sourceId == current.sourceId }
+                rebound[current.sourceId] = old.copy(
+                    sourceId = current.sourceId,
+                    kind = current.kind,
+                    displayName = current.displayName
+                )
+            }
+        }
+
+        val kinds = (savedRemaining.map { it.kind } + currentRemaining.map { it.kind }).distinct()
+        kinds.forEach { kind ->
+            val savedOfKind = savedRemaining.filter { it.kind == kind }
+            val currentOfKind = currentRemaining.filter { it.kind == kind }
+            if (savedOfKind.size == 1 && currentOfKind.size == 1) {
+                val old = savedOfKind.single()
+                val current = currentOfKind.single()
+                rebound[current.sourceId] = old.copy(
+                    sourceId = current.sourceId,
+                    kind = current.kind,
+                    displayName = current.displayName
+                )
+                savedRemaining.remove(old)
+                currentRemaining.remove(current)
+            }
+        }
+
+        val defaultsBySource = defaults.layers.associateBy { it.sourceId }
+        val complete = currentLayers.map { current ->
+            rebound[current.sourceId] ?: defaultsBySource[current.sourceId]
+                ?: throw IllegalStateException("No safe layout exists for a current source.")
+        }
+        return SceneCanvasCompositionPolicy.clamp(saved.copy(layers = complete))
     }
 
     private fun encodeCanvasComposition(composition: SceneCanvasComposition): JSONObject {
