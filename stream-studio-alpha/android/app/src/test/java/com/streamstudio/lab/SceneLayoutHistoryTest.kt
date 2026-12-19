@@ -56,6 +56,19 @@ class SceneLayoutHistoryTest {
     }
 
     @Test
+    fun lockChangesAreUndoableAndRedoable() {
+        val history = SceneLayoutHistory()
+        val locked = original.toMutableMap().apply {
+            put("camera", getValue("camera").copy(locked = true))
+        }
+
+        history.record(original, locked)
+
+        assertEquals(original, history.undo(locked))
+        assertEquals(locked, history.redo(original))
+    }
+
+    @Test
     fun boundsUndoHistory() {
         val history = SceneLayoutHistory(maxEntries = 2)
         val second = mapOf("game" to SceneLayerLayout(0.1f, 0f, 1f, 0))

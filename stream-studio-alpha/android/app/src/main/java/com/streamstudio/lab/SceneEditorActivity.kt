@@ -71,6 +71,9 @@ class SceneEditorActivity : Activity() {
     private lateinit var stopBroadcastButton: Button
     private lateinit var undoLayoutButton: Button
     private lateinit var redoLayoutButton: Button
+    private lateinit var selectedLayerLabel: TextView
+    private lateinit var lockLayerButton: Button
+    private var selectedLayerId: String? = null
     private val layoutHistory = SceneLayoutHistory()
     private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
@@ -235,6 +238,32 @@ class SceneEditorActivity : Activity() {
         root.addView(layoutHistoryBar, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
         ).apply { topMargin = dp(6) })
+
+        val layerControlBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        selectedLayerLabel = label(
+            "Capa: toca una señal para seleccionarla",
+            11f,
+            Color.rgb(170, 177, 190)
+        )
+        lockLayerButton = Button(this).apply {
+            text = "Bloquear"
+            isEnabled = false
+            setOnClickListener { toggleSelectedLayerLock() }
+        }
+        layerControlBar.addView(
+            selectedLayerLabel,
+            LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(6) }
+        )
+        layerControlBar.addView(
+            lockLayerButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(40))
+        )
+        root.addView(layerControlBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
+        ).apply { topMargin = dp(4) })
 
         canvas = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -428,6 +457,8 @@ class SceneEditorActivity : Activity() {
 
     private fun buildScene(streams: List<PcActiveStream>) {
         releaseLayers()
+        selectedLayerId = null
+        selectedLiveLayerId = null
         layoutHistory.clear()
         gestureStartSnapshot = null
         updateHistoryButtons()
@@ -959,6 +990,7 @@ class SceneEditorActivity : Activity() {
         applyLayerLayout(frame, layout)
         synchronizeLayerStack()
         attachGestures(layer)
+        if (selectedLayerId == null) selectLayer(layer)
         updateHistoryButtons()
     }
 
@@ -970,9 +1002,11 @@ class SceneEditorActivity : Activity() {
         var downY = 0f
         var originX = x
         var originY = y
+        var gestureLocked = false
         val scaleDetector = ScaleGestureDetector(this,
             object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (gestureLocked) return false
                     val oldWidth = width
                     val oldHeight = if (oldWidth >= 0.999f) 1f else oldWidth * 9f / 16f
                     width = (width * detector.scaleFactor).coerceIn(0.18f, 1f)
@@ -995,6 +1029,8 @@ class SceneEditorActivity : Activity() {
                     // Always begin a new gesture from the currently rendered layout.
                     gestureStartSnapshot = captureLayoutSnapshot()
                     val currentLayout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+                    gestureLocked = currentLayout.locked
+                    selectLayer(layer)
                     x = currentLayout.x
                     y = currentLayout.y
                     width = currentLayout.width
@@ -1002,10 +1038,10 @@ class SceneEditorActivity : Activity() {
                     downY = event.rawY
                     originX = x
                     originY = y
-                    if (!broadcastActive) {
+                    if (!broadcastActive && !gestureLocked) {
                         view.bringToFront()
                         synchronizeLayerStack()
-                    } else {
+                    } else if (broadcastActive) {
                         selectedLiveLayerId = layer.stream.sourceId
                         updateLiveLayerChrome()
                     }
@@ -1013,7 +1049,7 @@ class SceneEditorActivity : Activity() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (!scaleDetector.isInProgress && event.pointerCount == 1) {
+                    if (!gestureLocked && !scaleDetector.isInProgress && event.pointerCount == 1) {
                         val canvasWidth = canvas.width.toFloat().coerceAtLeast(1f)
                         val canvasHeight = canvas.height.toFloat().coerceAtLeast(1f)
                         val dx = (event.rawX - downX) / canvasWidth
@@ -1028,6 +1064,7 @@ class SceneEditorActivity : Activity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     flushPendingLiveLayerUpdates()
                     commitLayoutGesture()
+                    gestureLocked = false
                     true
                 }
                 else -> true
@@ -1069,6 +1106,42 @@ class SceneEditorActivity : Activity() {
             undoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canUndo
             redoLayoutButton.isEnabled = layers.isNotEmpty() && layoutHistory.canRedo
         }
+        updateSelectedLayerControls()
+    }
+
+    private fun selectLayer(layer: VideoLayer) {
+        selectedLayerId = layer.stream.sourceId
+        if (broadcastActive) {
+            selectedLiveLayerId = layer.stream.sourceId
+            updateLiveLayerChrome()
+        }
+        updateSelectedLayerControls()
+    }
+
+    private fun updateSelectedLayerControls() {
+        if (!::selectedLayerLabel.isInitialized || !::lockLayerButton.isInitialized) return
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId }
+        if (selected == null) {
+            selectedLayerLabel.text = "Capa: toca una señal para seleccionarla"
+            lockLayerButton.text = "Bloquear"
+            lockLayerButton.isEnabled = false
+            return
+        }
+        val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        selectedLayerLabel.text = "Capa: " + selected.stream.displayName.take(22)
+        lockLayerButton.text = if (layout.locked) "Desbloquear" else "Bloquear"
+        lockLayerButton.isEnabled = true
+    }
+
+    private fun toggleSelectedLayerLock() {
+        val selected = layers.firstOrNull { it.stream.sourceId == selectedLayerId } ?: return
+        val before = captureLayoutSnapshot()
+        val current = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
+        selected.frame.tag = SceneLayoutPolicy.clamp(current.copy(locked = !current.locked))
+        layoutHistory.record(before, captureLayoutSnapshot())
+        persistLayouts()
+        updateHistoryButtons()
+        if (broadcastActive) updateLiveLayerChrome()
     }
 
     private fun undoSceneLayout() {
@@ -1112,7 +1185,10 @@ class SceneEditorActivity : Activity() {
     private fun updateLayer(layer: VideoLayer, x: Float, y: Float, width: Float) {
         val orderedLayers = layers.sortedBy { canvas.indexOfChild(it.frame) }
         val layerZ = orderedLayers.indexOf(layer).coerceAtLeast(0)
-        val layout = SceneLayoutPolicy.clamp(SceneLayerLayout(x, y, width, layerZ))
+        val previous = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+        val layout = SceneLayoutPolicy.clamp(
+            previous.copy(x = x, y = y, width = width, z = layerZ)
+        )
         layer.frame.tag = layout
         applyLayerLayout(layer.frame, layout)
         if (broadcastActive && layer.player == null) {
@@ -1136,7 +1212,10 @@ class SceneEditorActivity : Activity() {
                 )
                 cornerRadius = dp(3).toFloat()
             }
-            layer.stateLabel.text = if (selected) {
+            val layout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+            layer.stateLabel.text = if (selected && layout.locked) {
+                "SELECCIONADA · BLOQUEADA"
+            } else if (selected) {
                 "SELECCIONADA · arrastra / pellizca"
             } else {
                 "EN DIRECTO"
@@ -1192,7 +1271,8 @@ class SceneEditorActivity : Activity() {
             x = item.optDouble("x", 0.0).toFloat(),
             y = item.optDouble("y", 0.0).toFloat(),
             width = item.optDouble("width", 0.30).toFloat(),
-            z = item.optInt("z", 0)
+            z = item.optInt("z", 0),
+            locked = item.optBoolean("locked", false)
         )
     }
 
@@ -1207,7 +1287,8 @@ class SceneEditorActivity : Activity() {
                 .put("x", layout.x)
                 .put("y", layout.y)
                 .put("width", layout.width)
-                .put("z", layerZ))
+                .put("z", layerZ)
+                .put("locked", layout.locked))
         }
         prefs.edit().putString("layouts", root.toString()).apply()
     }
@@ -1228,7 +1309,10 @@ class SceneEditorActivity : Activity() {
         }
         layers.clear()
         canvas.removeAllViews()
+        selectedLayerId = null
+        selectedLiveLayerId = null
         updateHistoryButtons()
+        updateSelectedLayerControls()
     }
 
     override fun onStart() {

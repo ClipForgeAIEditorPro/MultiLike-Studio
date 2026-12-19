@@ -42,6 +42,16 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
+    fun clampPreservesLayerLockState() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.4f, y = 0.3f, width = 0.3f, z = 1, locked = true)
+        )
+
+        assertTrue(value.locked)
+        assertEquals(0.3f, value.width, 0.0001f)
+    }
+
+    @Test
     fun tinyLayerIsClampedToMinimumWidth() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.01f, z = 3)

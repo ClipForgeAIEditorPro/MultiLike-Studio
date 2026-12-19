@@ -4,7 +4,8 @@ internal data class SceneLayerLayout(
     val x: Float,
     val y: Float,
     val width: Float,
-    val z: Int
+    val z: Int,
+    val locked: Boolean = false
 )
 
 internal object SceneLayoutPolicy {
