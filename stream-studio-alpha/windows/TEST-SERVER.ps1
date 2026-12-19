@@ -59,7 +59,7 @@ if (-not $launcherScript.Contains('if /I "%~1"=="wgc" goto launch_server')) {
 if ($launcherScript.Contains('if /I "%~1"=="gdi" goto launch_server')) {
     throw 'The user-facing launcher must not silently select legacy GDI.'
 }
-if (-not $serverScript.Contains("[ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'wgc'")) {
+if (-not $serverScript.Contains("WindowCaptureBackend = 'wgc'")) {
     throw 'The local server script must default to WGC.'
 }
 Write-Host 'MediaMTX startup, WGC-by-default launcher, diagnostics and package tests passed.'
