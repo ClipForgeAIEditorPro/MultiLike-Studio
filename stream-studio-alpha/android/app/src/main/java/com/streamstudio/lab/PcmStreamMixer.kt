@@ -10,6 +10,11 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
+internal interface LaptopAudioPcmInput {
+    fun offerPcm(sourceKind: String, pcm16: ByteArray)
+    fun setSourceVolume(sourceKind: String, volume: Float)
+}
+
 internal class PcmStreamMixer(
     private val sampleRate: Int = 48_000,
     private val channels: Int = 2,
@@ -134,7 +139,7 @@ internal class PcmStreamMixer(
 internal class PcmMixAudioSource(
     internal val mixer: PcmStreamMixer = PcmStreamMixer(),
     private val chunkDurationMs: Int = 10
-) : AudioSource() {
+) : AudioSource(), LaptopAudioPcmInput {
     @Volatile private var running = false
     @Volatile private var output: GetMicrophoneData? = null
     private var scheduler: ScheduledExecutorService? = null
@@ -152,11 +157,11 @@ internal class PcmMixAudioSource(
         return true
     }
 
-    fun offerPcm(sourceKind: String, pcm16: ByteArray) {
+    override fun offerPcm(sourceKind: String, pcm16: ByteArray) {
         mixer.offer(sourceKind, pcm16)
     }
 
-    fun setSourceVolume(sourceKind: String, volume: Float) {
+    override fun setSourceVolume(sourceKind: String, volume: Float) {
         mixer.setVolume(sourceKind, volume)
     }
 

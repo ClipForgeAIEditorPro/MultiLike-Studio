@@ -23,7 +23,7 @@ import java.nio.ByteBuffer
 @UnstableApi
 internal class LaptopPcmCaptureProcessor(
     private val sourceKind: String,
-    private val mixer: PcmMixAudioSource,
+    private val mixer: LaptopAudioPcmInput,
     private val onFormatRejected: (String) -> Unit
 ) : BaseAudioProcessor() {
 
@@ -102,7 +102,7 @@ internal class LaptopRtspAudioReceiver(
     context: Context,
     val sourceKind: String,
     streamUrl: String,
-    mixer: PcmMixAudioSource,
+    mixer: LaptopAudioPcmInput,
     onFormatRejected: (String) -> Unit = {}
 ) : Closeable {
 
