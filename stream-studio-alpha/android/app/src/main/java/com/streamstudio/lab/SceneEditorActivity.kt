@@ -6,12 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.text.InputType
@@ -45,9 +48,15 @@ class SceneEditorActivity : Activity() {
         val stateLabel: TextView
     )
 
+    private data class PendingBroadcastStart(
+        val endpoint: String,
+        val sceneConfig: String
+    )
+
     private val worker = Executors.newSingleThreadExecutor()
     private val layers = mutableListOf<VideoLayer>()
     private lateinit var canvas: FrameLayout
+    private lateinit var canvasTitle: TextView
     private lateinit var status: TextView
     private lateinit var captureHealth: TextView
     private lateinit var audioList: LinearLayout
@@ -59,6 +68,10 @@ class SceneEditorActivity : Activity() {
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
     private var screenActive = false
+    private var broadcastPreviewView: TextureView? = null
+    private var broadcastPreviewSurface: Surface? = null
+    private var pendingBroadcastStart: PendingBroadcastStart? = null
+    private var outputPreviewAttachRequested = false
     private var captureHealthPollInFlight = false
     private val serviceStatusHandler = Handler(Looper.getMainLooper())
     private val serviceStatusPoll = object : Runnable {
@@ -86,7 +99,22 @@ class SceneEditorActivity : Activity() {
     private var statusReceiverRegistered = false
     private val broadcastStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != SceneBroadcastService.ACTION_STATUS) return
+            when (intent?.action) {
+                SceneBroadcastService.ACTION_PREVIEW_READY -> {
+                    showComposedOutputPreview()
+                    return
+                }
+                SceneBroadcastService.ACTION_PREVIEW_FAILED -> {
+                    outputPreviewAttachRequested = false
+                    removeBroadcastPreviewView(sendDetach = false)
+                    canvasTitle.text = "VISTA PREVIA · RTSP por USB"
+                    status.text = "El directo continúa, pero no se pudo abrir su vista previa compuesta."
+                    if (layers.isEmpty() && activityStarted) refreshScene()
+                    return
+                }
+                SceneBroadcastService.ACTION_STATUS -> Unit
+                else -> return
+            }
             val message = intent.getStringExtra(SceneBroadcastService.EXTRA_STATUS_MESSAGE) ?: return
             status.text = message
             when {
@@ -101,9 +129,12 @@ class SceneEditorActivity : Activity() {
                     message.contains("rechazó", ignoreCase = true) ||
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
+                    removeBroadcastPreviewView(sendDetach = false)
+                    canvasTitle.text = "VISTA PREVIA · RTSP por USB"
                     startBroadcastButton.isEnabled = layers.isNotEmpty()
                     stopBroadcastButton.isEnabled = false
                     refreshButton.isEnabled = true
+                    if (layers.isEmpty() && activityStarted) refreshScene()
                 }
             }
         }
@@ -125,7 +156,6 @@ class SceneEditorActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildInterface()
-        refreshScene()
     }
 
     private fun buildInterface() {
@@ -165,11 +195,12 @@ class SceneEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(220)
         ).apply { topMargin = dp(10); bottomMargin = dp(8) })
 
-        root.addView(label(
+        canvasTitle = label(
             "VISTA PREVIA · RTSP por USB",
             10f,
             Color.rgb(72, 207, 231)
-        ))
+        )
+        root.addView(canvasTitle)
         root.addView(label(
             "Audio separado",
             14f
@@ -480,10 +511,25 @@ class SceneEditorActivity : Activity() {
             .put("microphoneVolume", micVolume)
             .put("systemVolume", systemVolume)
 
+        persistLayouts()
+        pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString())
+        startBroadcastButton.isEnabled = false
+        stopBroadcastButton.isEnabled = true
+        refreshButton.isEnabled = false
+        status.text = "Preparando el monitor de la escena…"
+        ensureBroadcastPreviewView()
+    }
+
+    private fun startPendingBroadcast(surface: Surface, width: Int, height: Int) {
+        val pending = pendingBroadcastStart ?: return
+        pendingBroadcastStart = null
         val intent = Intent(this, SceneBroadcastService::class.java).apply {
             action = SceneBroadcastService.ACTION_START
-            putExtra(SceneBroadcastService.EXTRA_ENDPOINT, endpoint)
-            putExtra(SceneBroadcastService.EXTRA_SCENE_CONFIG, config.toString())
+            putExtra(SceneBroadcastService.EXTRA_ENDPOINT, pending.endpoint)
+            putExtra(SceneBroadcastService.EXTRA_SCENE_CONFIG, pending.sceneConfig)
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_SURFACE, surface)
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_WIDTH, width.coerceAtLeast(1))
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_HEIGHT, height.coerceAtLeast(1))
         }
 
         try {
@@ -497,14 +543,159 @@ class SceneEditorActivity : Activity() {
             startBroadcastButton.isEnabled = false
             stopBroadcastButton.isEnabled = true
             refreshButton.isEnabled = false
-            status.text = "Preparando la emisión de la escena…"
+            status.text = "Preparando la emisión y su monitor compuesto…"
         } catch (error: Exception) {
             keyInput.text?.clear()
+            broadcastActive = false
+            stopBroadcastButton.isEnabled = false
+            startBroadcastButton.isEnabled = layers.isNotEmpty()
+            refreshButton.isEnabled = true
+            removeBroadcastPreviewView(sendDetach = false)
             status.text = "Android no permitió iniciar la emisión: " + (error.message ?: "error")
         }
     }
 
+    private fun ensureBroadcastPreviewView() {
+        if (broadcastPreviewView == null) {
+            val preview = TextureView(this).apply {
+                alpha = 0f
+                contentDescription = "Vista previa compuesta de la transmisión"
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(
+                        surfaceTexture: SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) {
+                        onBroadcastPreviewSurfaceAvailable(surfaceTexture, width, height)
+                    }
+
+                    override fun onSurfaceTextureSizeChanged(
+                        surfaceTexture: SurfaceTexture,
+                        width: Int,
+                        height: Int
+                    ) {
+                        val currentSurface = broadcastPreviewSurface ?: return
+                        if (broadcastActive) {
+                            requestServicePreviewAttach(currentSurface, width, height, replace = true)
+                        }
+                    }
+
+                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                        if (broadcastActive) requestServicePreviewDetach()
+                        broadcastPreviewSurface?.release()
+                        broadcastPreviewSurface = null
+                        outputPreviewAttachRequested = false
+                        return true
+                    }
+
+                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+                }
+            }
+            broadcastPreviewView = preview
+            canvas.addView(
+                preview,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        val preview = broadcastPreviewView ?: return
+        if (preview.isAvailable && broadcastPreviewSurface == null) {
+            preview.surfaceTexture?.let {
+                onBroadcastPreviewSurfaceAvailable(it, preview.width, preview.height)
+            }
+        }
+    }
+
+    private fun onBroadcastPreviewSurfaceAvailable(
+        surfaceTexture: SurfaceTexture,
+        width: Int,
+        height: Int
+    ) {
+        if (broadcastPreviewSurface?.isValid == true) return
+        broadcastPreviewSurface?.release()
+        val surface = Surface(surfaceTexture)
+        broadcastPreviewSurface = surface
+
+        when {
+            pendingBroadcastStart != null -> startPendingBroadcast(surface, width, height)
+            broadcastActive -> requestServicePreviewAttach(surface, width, height)
+        }
+    }
+
+    private fun requestServicePreviewAttach(
+        surface: Surface,
+        width: Int,
+        height: Int,
+        replace: Boolean = false
+    ) {
+        if (!broadcastActive || (!replace && outputPreviewAttachRequested) || !surface.isValid) return
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_ATTACH_PREVIEW
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_SURFACE, surface)
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_WIDTH, width.coerceAtLeast(1))
+            putExtra(SceneBroadcastService.EXTRA_PREVIEW_HEIGHT, height.coerceAtLeast(1))
+        }
+        runCatching { startService(intent) }
+            .onSuccess { outputPreviewAttachRequested = true }
+            .onFailure {
+                outputPreviewAttachRequested = false
+                status.text = "No se pudo conectar el monitor de salida."
+            }
+    }
+
+    private fun requestServicePreviewDetach() {
+        if (!broadcastActive) return
+        val intent = Intent(this, SceneBroadcastService::class.java).apply {
+            action = SceneBroadcastService.ACTION_DETACH_PREVIEW
+        }
+        runCatching { startService(intent) }
+        outputPreviewAttachRequested = false
+    }
+
+    private fun showComposedOutputPreview() {
+        val preview = broadcastPreviewView ?: return
+        preview.alpha = 1f
+        canvas.bringChildToFront(preview)
+        layers.toList().forEach { layer ->
+            runCatching { layer.player.stop() }
+            runCatching { layer.player.release() }
+            layer.frame.removeAllViews()
+            canvas.removeView(layer.frame)
+        }
+        layers.clear()
+        canvasTitle.text = "VISTA PREVIA · ESCENA COMPUESTA EN DIRECTO"
+        status.text = "Vista previa del mismo lienzo que se está transmitiendo."
+        startBroadcastButton.isEnabled = false
+        stopBroadcastButton.isEnabled = true
+        refreshButton.isEnabled = false
+    }
+
+    private fun removeBroadcastPreviewView(sendDetach: Boolean) {
+        if (sendDetach) requestServicePreviewDetach()
+        pendingBroadcastStart = null
+        broadcastPreviewView?.let { preview ->
+            preview.surfaceTextureListener = null
+            canvas.removeView(preview)
+        }
+        broadcastPreviewView = null
+        broadcastPreviewSurface?.release()
+        broadcastPreviewSurface = null
+        outputPreviewAttachRequested = false
+    }
+
     private fun stopSceneBroadcast() {
+        if (pendingBroadcastStart != null && !broadcastActive) {
+            pendingBroadcastStart = null
+            removeBroadcastPreviewView(sendDetach = false)
+            stopBroadcastButton.isEnabled = false
+            startBroadcastButton.isEnabled = layers.isNotEmpty()
+            refreshButton.isEnabled = true
+            status.text = "Inicio de emisión cancelado."
+            return
+        }
         val intent = Intent(this, SceneBroadcastService::class.java).apply {
             action = SceneBroadcastService.ACTION_STOP
         }
@@ -737,7 +928,11 @@ class SceneEditorActivity : Activity() {
     override fun onStart() {
         super.onStart()
         activityStarted = true
-        val filter = IntentFilter(SceneBroadcastService.ACTION_STATUS)
+        val filter = IntentFilter().apply {
+            addAction(SceneBroadcastService.ACTION_STATUS)
+            addAction(SceneBroadcastService.ACTION_PREVIEW_READY)
+            addAction(SceneBroadcastService.ACTION_PREVIEW_FAILED)
+        }
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             registerReceiver(broadcastStatusReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -745,13 +940,31 @@ class SceneEditorActivity : Activity() {
             registerReceiver(broadcastStatusReceiver, filter)
         }
         statusReceiverRegistered = true
-        // Re-query active sources whenever the editor becomes visible again.
-        // This recreates preview players only while their UI is actually visible.
-        refreshScene()
+        broadcastActive = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
+            .getBoolean("active", false)
+        if (broadcastActive) {
+            ensureBroadcastPreviewView()
+            broadcastPreviewSurface?.let { surface ->
+                val preview = broadcastPreviewView
+                if (preview != null && preview.width > 0 && preview.height > 0) {
+                    requestServicePreviewAttach(surface, preview.width, preview.height)
+                }
+            }
+        } else {
+            removeBroadcastPreviewView(sendDetach = false)
+            refreshScene()
+        }
     }
 
     override fun onStop() {
         activityStarted = false
+        if (pendingBroadcastStart != null && !broadcastActive) {
+            pendingBroadcastStart = null
+            keyInput.text?.clear()
+            removeBroadcastPreviewView(sendDetach = false)
+        } else if (broadcastActive) {
+            requestServicePreviewDetach()
+        }
         if (layers.isNotEmpty()) {
             persistLayouts()
             // The broadcast service owns its own players and keeps the live stream running.
@@ -768,6 +981,8 @@ class SceneEditorActivity : Activity() {
     override fun onDestroy() {
         screenActive = false
         activityStarted = false
+        if (broadcastActive) requestServicePreviewDetach()
+        removeBroadcastPreviewView(sendDetach = false)
         releaseLayers()
         serviceStatusHandler.removeCallbacks(serviceStatusPoll)
         serviceStatusHandler.removeCallbacks(captureHealthPoll)
