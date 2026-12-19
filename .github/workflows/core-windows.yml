@@ -39,6 +39,10 @@ jobs:
         shell: powershell
         run: |
           & .\stream-studio-alpha\windows\TEST-CAPTURA.ps1
+      - name: Test MediaMTX startup configuration and diagnostics
+        shell: powershell
+        run: |
+          & .\stream-studio-alpha\windows\TEST-SERVER.ps1
       - name: Build WASAPI helper
         run: |
           cmake -S stream-studio-alpha/windows/audio-loopback -B build/audio -A x64
