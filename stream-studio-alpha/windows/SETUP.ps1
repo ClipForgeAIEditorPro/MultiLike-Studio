@@ -12,10 +12,10 @@ $downloadsPath = Join-Path $PSScriptRoot 'downloads'
 $tempRoot = Join-Path $env:TEMP ("MultiLike-Setup-" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $toolsPath,$downloadsPath,$tempRoot -Force | Out-Null
 
-function Download-File([string]$Url, [string]$Destination, [string]$Label) {
+function Download-File([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
     Write-Host ("Descargando " + $Label + "...")
     Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing -MaximumRedirection 10
-    if (-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -lt 1024) {
+    if (-not (Test-Path -LiteralPath $Destination) -or (Get-Item -LiteralPath $Destination).Length -lt $MinimumBytes) {
         throw ("La descarga de " + $Label + " está incompleta.")
     }
 }
@@ -32,7 +32,7 @@ function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$La
 
     $staging = $Destination + '.download'
     try {
-        Download-File $Url $staging $Label
+        Download-File $Url $staging $Label $MinimumBytes
         if ((Get-Item -LiteralPath $staging).Length -lt $MinimumBytes) {
             throw ("La descarga de " + $Label + " no alcanzó el tamaño mínimo esperado.")
         }
@@ -48,7 +48,7 @@ function Download-PublishedAsset([string]$Url, [string]$Destination, [string]$La
 function Update-PublishedAsset([string]$Url, [string]$Destination, [string]$Label, [long]$MinimumBytes = 1024) {
     $staging = $Destination + '.update'
     try {
-        Download-File $Url $staging $Label
+        Download-File $Url $staging $Label $MinimumBytes
         if ((Get-Item -LiteralPath $staging).Length -lt $MinimumBytes) {
             throw ("La actualización de " + $Label + " no alcanzó el tamaño mínimo esperado.")
         }
