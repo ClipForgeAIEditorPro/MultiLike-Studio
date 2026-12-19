@@ -162,6 +162,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             CaptureBackend = if ([string]$source.kind -eq 'window') { $WindowCaptureBackend } else { [string]$source.backend }
             Process = $process
             ProgressLogPath = $stdout
+            DiagnosticsLogPath = $stderr
             StartedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
             StreamUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
         }
@@ -197,7 +198,29 @@ function Get-SourceProgress([object]$Entry) {
         $age = [int][math]::Floor(((Get-Date).ToUniversalTime() - $file.LastWriteTimeUtc).TotalSeconds)
         $age = [math]::Max(0, [math]::Min(86400, $age))
         $tail = @(Get-Content -LiteralPath $path -Tail 40 -ErrorAction Stop)
-        return ConvertFrom-MultiLikeFfmpegProgress -Lines $tail -AgeSeconds $age
+        $captureAge = 86400
+        $captureLines = @()
+        $diagnosticsPath = [string]$Entry.DiagnosticsLogPath
+        if (-not [string]::IsNullOrWhiteSpace($diagnosticsPath) -and
+            (Test-Path -LiteralPath $diagnosticsPath)) {
+            $diagnosticsFile = Get-Item -LiteralPath $diagnosticsPath -ErrorAction Stop
+            $captureAge = [int][math]::Floor(
+                ((Get-Date).ToUniversalTime() - $diagnosticsFile.LastWriteTimeUtc).TotalSeconds
+            )
+            $captureAge = [math]::Max(0, [math]::Min(86400, $captureAge))
+            $diagnosticTail = @(Get-Content -LiteralPath $diagnosticsPath -Tail 40 -ErrorAction Stop)
+            $captureLines = @(
+                $diagnosticTail |
+                    Where-Object { $_ -match '^\s*captured_fps=' } |
+                    Select-Object -Last 1
+            )
+        }
+        $progressParameters = @{
+            Lines = @($tail + $captureLines)
+            AgeSeconds = $age
+            CaptureAgeSeconds = $captureAge
+        }
+        return ConvertFrom-MultiLikeFfmpegProgress @progressParameters
     }
     catch {
         return $null

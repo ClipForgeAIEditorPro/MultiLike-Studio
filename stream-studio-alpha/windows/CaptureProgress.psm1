@@ -48,7 +48,8 @@ function ConvertFrom-MultiLikeFfmpegProgress {
     [CmdletBinding()]
     param(
         [AllowEmptyCollection()][string[]]$Lines = @(),
-        [ValidateRange(0,86400)][int]$AgeSeconds = 0
+        [ValidateRange(0,86400)][int]$AgeSeconds = 0,
+        [ValidateRange(0,86400)][int]$CaptureAgeSeconds = 86400
     )
 
     $values = @{}
@@ -62,6 +63,8 @@ function ConvertFrom-MultiLikeFfmpegProgress {
     return [pscustomobject][ordered]@{
         frame = if ($values.ContainsKey('frame')) { ConvertTo-MultiLikeProgressLong $values['frame'] } else { $null }
         fps = if ($values.ContainsKey('fps')) { ConvertTo-MultiLikeProgressDouble $values['fps'] } else { $null }
+        captureFps = if ($values.ContainsKey('captured_fps')) { ConvertTo-MultiLikeProgressDouble $values['captured_fps'] } else { $null }
+        captureFpsAgeSeconds = if ($values.ContainsKey('captured_fps')) { $CaptureAgeSeconds } else { $null }
         bitrateKbps = if ($values.ContainsKey('bitrate')) { ConvertTo-MultiLikeProgressBitrateKbps $values['bitrate'] } else { $null }
         speed = if ($values.ContainsKey('speed')) { ConvertTo-MultiLikeProgressDouble $values['speed'] } else { $null }
         dropFrames = if ($values.ContainsKey('drop_frames')) { ConvertTo-MultiLikeProgressLong $values['drop_frames'] } else { $null }

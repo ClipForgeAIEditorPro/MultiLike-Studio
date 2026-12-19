@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <iomanip>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -250,6 +251,7 @@ namespace {
         std::mutex frameMutex;
         bool hasFrame = false;
         std::atomic<int> captureError{ 0 };
+        std::atomic<uint64_t> capturedFrameCount{ 0 };
 
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!g_stopEvent) {
@@ -320,6 +322,7 @@ namespace {
                     }
 
                     context->Unmap(stagingTexture.get(), 0);
+                    capturedFrameCount.fetch_add(1, std::memory_order_relaxed);
                 }
                 catch (const hresult_error& error) {
                     std::wcerr << L"WGC frame error: " << error.message().c_str() << L"\n";
@@ -349,6 +352,8 @@ namespace {
 
         std::thread outputThread([&]() {
             const auto frameDuration = std::chrono::microseconds(1000000 / options.fps);
+            auto lastCaptureReport = std::chrono::steady_clock::now();
+            uint64_t lastCaptureCount = 0;
             while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
                 const auto nextFrame = std::chrono::steady_clock::now() + frameDuration;
                 bool ready = false;
@@ -365,6 +370,22 @@ namespace {
                         break;
                     }
                     std::fflush(stdout);
+                }
+
+                const auto reportNow = std::chrono::steady_clock::now();
+                const double reportElapsed = std::chrono::duration<double>(
+                    reportNow - lastCaptureReport
+                ).count();
+                if (reportElapsed >= 2.0) {
+                    const uint64_t currentCaptureCount =
+                        capturedFrameCount.load(std::memory_order_relaxed);
+                    const double capturedFps =
+                        static_cast<double>(currentCaptureCount - lastCaptureCount) / reportElapsed;
+                    std::cerr << "captured_fps=" << std::fixed << std::setprecision(2)
+                        << capturedFps << "\n";
+                    std::cerr.flush();
+                    lastCaptureCount = currentCaptureCount;
+                    lastCaptureReport = reportNow;
                 }
                 std::this_thread::sleep_until(nextFrame);
             }

@@ -127,14 +127,17 @@ if ($windowArgs -notcontains '-progress' -or $windowArgs -notcontains 'pipe:1' -
 $sampleProgress = @(
     'frame=120',
     'fps=29.97',
+    'captured_fps=27.5',
     'bitrate=2.5Mbits/s',
     'speed=0.98x',
     'drop_frames=2',
     'dup_frames=1',
     'progress=continue'
 )
-$parsedProgress = ConvertFrom-MultiLikeFfmpegProgress -Lines $sampleProgress -AgeSeconds 4
+$parsedProgress = ConvertFrom-MultiLikeFfmpegProgress -Lines $sampleProgress -AgeSeconds 4 -CaptureAgeSeconds 3
 if ($parsedProgress.frame -ne 120 -or [math]::Abs($parsedProgress.fps - 29.97) -gt 0.001 -or
+    [math]::Abs($parsedProgress.captureFps - 27.5) -gt 0.001 -or
+    $parsedProgress.captureFpsAgeSeconds -ne 3 -or
     [math]::Abs($parsedProgress.bitrateKbps - 2500) -gt 0.1 -or
     [math]::Abs($parsedProgress.speed - 0.98) -gt 0.001 -or
     $parsedProgress.dropFrames -ne 2 -or $parsedProgress.dupFrames -ne 1 -or
