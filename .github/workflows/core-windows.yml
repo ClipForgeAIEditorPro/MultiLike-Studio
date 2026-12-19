@@ -80,4 +80,9 @@ jobs:
             stream-studio-alpha/windows/AGENTE-LOCAL.ps1
             stream-studio-alpha/windows/INICIAR-SERVIDOR-LOCAL.cmd
             stream-studio-alpha/windows/CAPTURA-FUENTE.ps1
+            stream-studio-alpha/windows/CaptureCommandBuilder.psm1
+            stream-studio-alpha/windows/CaptureProgress.psm1
+            stream-studio-alpha/windows/CaptureWgcPipeline.psm1
+            stream-studio-alpha/windows/SourceCatalog.psm1
+            stream-studio-alpha/windows/VideoEncoderCapability.psm1
           token: ${{ secrets.GITHUB_TOKEN }}
