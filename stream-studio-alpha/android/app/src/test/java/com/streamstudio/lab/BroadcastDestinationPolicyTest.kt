@@ -156,6 +156,19 @@ class SceneOutputRoutingPolicyTest {
     }
 
     @Test
+    fun keepsPrimaryDestinationCanvasFirstForOutputPreview() {
+        val groups = SceneOutputRoutingPolicy.groupDestinations(
+            listOf(
+                destination("tiktok", SceneCanvasProfile.PORTRAIT_9_16),
+                destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9)
+            )
+        )
+
+        assertEquals(SceneCanvasProfile.PORTRAIT_9_16, groups.first().profile)
+        assertEquals(listOf("tiktok"), groups.first().destinations.map { it.id })
+    }
+
+    @Test
     fun independentLandscapeAndPortraitGroupsAreBothAccepted() {
         val destinations = listOf(
             destination("youtube", SceneCanvasProfile.LANDSCAPE_16_9),

@@ -31,9 +31,11 @@ Regla: `main` permanece intacta. No publicar APKs intermedias como entregas func
 - Catálogo y control de publishers Windows por USB.
 - Editor actual: hasta dos capas RTSP; selección, arrastre, escala, rotación, recorte/encuadre, orden, bloqueo, visibilidad y opacidad por capa; controles accesibles mediante desplazamiento vertical y previsualización separada del monitor de salida. El historial de transformaciones permite deshacer/rehacer hasta 40 cambios. La disposición más reciente se conserva automáticamente por ID de fuente.
 - Biblioteca local de escenas: permite guardar hasta 12 presets con nombre, cargar, actualizar y eliminar. Guarda las propiedades de cada capa (incluido giro y recorte) y los niveles de micrófono/audio del sistema. Para fuentes Windows cuyo ID cambie, la carga intenta vincular por tipo solo cuando existe una única coincidencia; no inicia capturas detenidas ni adivina entre varias ventanas/cámaras.
-- Servicio de emisión de escena en primer plano, compositor basado en superficies RootEncoder, mezcla de audio PCM y salida horizontal. El contrato `SceneCanvasProfile` ya tipa 1280×720 y 720×1280; el enrutador agrupa destinos por formato y el servicio actual rechaza formatos mixtos/verticales hasta integrar dos compositores y encoders independientes.
-- Multidestino RTMP/RTMPS conectado mediante RootEncoder MultiStream para el mismo grupo de salida; continúa experimental hasta pruebas reales. El componente `PcmMixAudioBus` ya ofrece una línea PCM compartida a handles `AudioSource` independientes con timestamps comunes; todavía no está conectado a dos encoders en el servicio.
-- Siguen pendientes Dual Canvas 16:9 + 9:16, overlays avanzados, selección de pestaña de navegador y protección completa de credenciales con Android Keystore. El historial de deshacer/rehacer y la biblioteca local de escenas ya existen a nivel de código y pruebas automatizadas; su interacción y comportamiento en emisión aún requieren aceptación física en el Motorola.
+- Servicio de emisión de escena en primer plano con Dual Canvas integrado en código: cada formato usa su propio `StreamBase`, compositor GL, superficies RTSP/Media3 y encoder RootEncoder. La mezcla PCM de micrófono/audio del sistema se consume una vez y se reparte a handles `AudioSource` independientes con timestamp común. Si no se pueden preparar ambos perfiles al mismo escalón, se liberan los recursos parciales y se prueba el siguiente perfil inferior.
+- Enrutamiento por destino: el destino principal elige horizontal 16:9 o vertical 9:16; cada destino adicional hereda ese formato o especifica `|horizontal` / `|vertical`. Los destinos del mismo perfil comparten un programa codificado; los perfiles distintos usan pipelines separados. El monitor respeta el perfil del primer destino.
+- Editor vertical independiente antes del directo: esquema visual 9:16, selector de capa, posición, tamaño, opacidad, giro, visibilidad, bloqueo y recorte/zoom/pan; guarda la composición vertical en la escena sin sobrescribir la horizontal. La composición vertical se ajusta antes de emitir; los manejadores horizontales en directo no se reutilizan para fingir edición vertical.
+- Límite de rendimiento pendiente: las fuentes RTSP se decodifican separadamente en cada pipeline porque RootEncoder 2.8.2 no expone una ruta EGL compartida segura. Con dos fuentes y dos perfiles pueden existir hasta cuatro decodificadores Media3 y dos encoders. Hay fallback coordinado de resolución/bitrate, pero falta medir memoria, FPS y temperatura en el Edge 50 Fusion.
+- Siguen pendientes overlays avanzados, selección de pestaña de navegador, protección completa de credenciales con Android Keystore y aceptación física prolongada. CI verifica pruebas unitarias y compilación; no demuestra que el teléfono sostenga ambos formatos durante 30–60 minutos.
 
 ## 3. Límites de captura que deben resolverse correctamente
 
@@ -75,15 +77,17 @@ Aceptación: pruebas unitarias de modelo/layout/persistencia y prueba de interac
 Aceptación: prueba privada de emisión con sincronía A/V y fallos inducidos; no publicar claves ni registros sensibles.
 
 ### Bloque D — Dual Canvas y multistream
-- [Base de contrato] Perfiles tipados 1280×720 y 720×1280; destinos agrupados por formato y rechazo seguro mientras el servicio solo disponga de un compositor.
-- [Base de audio] Fan-out PCM a varios `GetMicrophoneData` independientes, con bloque PCM y timestamp compartidos; se conserva el mezclador actual de una salida.
-- [Base de composición] Cada preset guarda una composición horizontal y otra vertical independientes, con geometría, orden, bloqueo, visibilidad, opacidad, rotación, proporción de fuente y crop; esquema v1 migra a v2. Los IDs de fuentes se reatan por ID exacto o tipo único, sin elegir arbitrariamente fuentes duplicadas.
-- Dos composiciones independientes: 1280x720 y 720x1280.
-- Fuentes decodificadas compartidas cuando sea posible, transformaciones por lienzo y encoder independiente por formato.
-- Destinos agrupados por formato/perfil compatible; no forzar resolución o bitrate únicos cuando los destinos difieran.
-- Medir memoria, instancias MediaCodec, FPS, latencia y temperatura durante 30–60 minutos.
+- [Implementado + CI] Contratos horizontal 1280×720 y vertical 720×1280; destinos agrupados por formato con un encoder group por lienzo.
+- [Implementado + CI] Dos pipelines independientes: cada formato posee su `StreamBase`, compositor GL, filtros/superficies y encoder RootEncoder.
+- [Implementado + CI] Mezcla PCM compartida con fan-out a handles `AudioSource` independientes; el bloque PCM y el timestamp se distribuyen a ambos outputs.
+- [Implementado + CI] Composiciones persistentes independientes por preset; migración de esquema v1 a v2 y remapeo conservador de IDs de fuentes.
+- [Implementado + CI] Selector de formato del destino principal y formato opcional por destino adicional. Destinos del mismo perfil comparten un programa; perfiles distintos se codifican por separado.
+- [Implementado + CI] Editor vertical independiente antes del directo, con vista esquemática, selección de capa, geometría, opacidad, visibilidad, giro, bloqueo y crop; se conserva intacto el lienzo horizontal.
+- [Implementado + CI] Preview/monitor ajustado al perfil del primer destino; los controles horizontales no se aplican a una emisión vertical.
+- [Límite conocido] Los decodificadores RTSP no se comparten todavía entre perfiles: con dos fuentes y dos formatos se pueden abrir hasta cuatro decodificadores Media3 más dos encoders. Fallback conjunto de calidad baja escalones de salida si ambos perfiles no se preparan en el mismo nivel.
+- [Pendiente de aceptación física] Medir memoria, número real de instancias MediaCodec, FPS, latencia A/V y temperatura durante 30–60 minutos en el Edge 50 Fusion. Ajustar los perfiles según los datos reales del teléfono.
 
-Aceptación: prueba física prolongada en el Edge 50 Fusion; reducir resolución/FPS si el hardware no sostiene el objetivo.
+Aceptación: CI verde más prueba física prolongada en el Edge 50 Fusion; CI por sí sola no es aceptación de hardware.
 
 ### Bloque E — integración y entrega
 - Empaquetado Windows reproducible con versiones y hashes.
