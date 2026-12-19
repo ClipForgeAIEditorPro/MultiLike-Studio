@@ -210,6 +210,9 @@ class ScenePresetStoreTest {
             listOf(original),
             changedSources.copy(
                 canvasCompositions = listOf(
+                    original.canvasCompositions.single {
+                        it.profile == SceneCanvasProfile.LANDSCAPE_16_9
+                    },
                     oldPortrait.copy(layers = listOf(
                         oldPortrait.layers.single { it.sourceId == "window-1" },
                         customCamera
@@ -240,7 +243,12 @@ class ScenePresetStoreTest {
         ))
         val updated = ScenePresetStore.upsert(
             listOf(original),
-            twoWindows.copy(canvasCompositions = listOf(savedPortrait))
+            twoWindows.copy(canvasCompositions = listOf(
+                original.canvasCompositions.single {
+                    it.profile == SceneCanvasProfile.LANDSCAPE_16_9
+                },
+                savedPortrait
+            ))
         ).single()
         val portrait = updated.canvasCompositions.single {
             it.profile == SceneCanvasProfile.PORTRAIT_9_16
