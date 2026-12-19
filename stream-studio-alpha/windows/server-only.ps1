@@ -1,5 +1,5 @@
 # Start the local MediaMTX receiver, loopback control agent and USB reverse tunnels.
-param([ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi')
+param([ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'wgc')
 $ErrorActionPreference = 'Stop'
 function Find-Tool([string]$name) {
     $local = Join-Path $PSScriptRoot "tools\$name.exe"
