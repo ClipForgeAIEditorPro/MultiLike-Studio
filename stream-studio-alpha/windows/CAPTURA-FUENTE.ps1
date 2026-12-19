@@ -8,8 +8,10 @@ param(
     [switch]$UseQsvVpp
 )
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force -ErrorAction Stop
+# WGC imports the builder in its own module scope. Load WGC first, then
+# import the builder again into this script scope for the standard GDI path.
 Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force -ErrorAction Stop
 
 # Verify the exported function by its command name and owning module.
 # Get-Command does not consistently resolve the Module\Function-qualified form
