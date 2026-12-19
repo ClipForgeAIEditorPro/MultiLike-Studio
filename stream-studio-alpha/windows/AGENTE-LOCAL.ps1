@@ -186,7 +186,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
 
         # Wait for actual FFmpeg media output; a live worker alone is not a usable source.
         $ready = $false
-        $startupDeadline = (Get-Date).AddSeconds(7)
+        $startupDeadline = (Get-Date).AddSeconds(15)
         while ((Get-Date) -lt $startupDeadline) {
             $process.Refresh()
             if ($process.HasExited) { break }
@@ -211,7 +211,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
         if (-not $ready) {
             Stop-SourceWorkerProcess -Process $process
             $diagnostic = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' ' } else { '' }
-            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La fuente no entregó fotogramas o audio en 7 segundos. Comprueba que la ventana no esté minimizada y que el juego esté en modo ventana sin bordes. ' + $diagnostic; log = [IO.Path]::GetFileName($stderr) } }
+            return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La fuente no entregó fotogramas o audio en 15 segundos. Comprueba que la ventana no esté minimizada y que el juego esté en modo ventana sin bordes. ' + $diagnostic; log = [IO.Path]::GetFileName($stderr) } }
         }
 
         $activeStreams[$SourceId] = [pscustomobject]@{
