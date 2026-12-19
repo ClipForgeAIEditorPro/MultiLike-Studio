@@ -990,7 +990,14 @@ class SceneEditorActivity : Activity() {
             scaleDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Undo/redo and live layout updates can change the frame tag
+                    // without changing this touch listener's captured variables.
+                    // Always begin a new gesture from the currently rendered layout.
                     gestureStartSnapshot = captureLayoutSnapshot()
+                    val currentLayout = (layer.frame.tag as? SceneLayerLayout) ?: layer.layout
+                    x = currentLayout.x
+                    y = currentLayout.y
+                    width = currentLayout.width
                     downX = event.rawX
                     downY = event.rawY
                     originX = x
