@@ -74,4 +74,19 @@ function ConvertFrom-MultiLikeFfmpegProgress {
     }
 }
 
-Export-ModuleMember -Function ConvertFrom-MultiLikeFfmpegProgress
+function Get-MultiLikeSourceState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][bool]$ProcessExited,
+        [Parameter(Mandatory=$true)][bool]$HasFreshOutput,
+        [ValidateRange(0,86400)][int]$StartupAgeSeconds,
+        [ValidateRange(1,60)][int]$StartupGraceSeconds = 8
+    )
+
+    if ($ProcessExited) { return 'failed' }
+    if ($HasFreshOutput) { return 'active' }
+    if ($StartupAgeSeconds -le $StartupGraceSeconds) { return 'starting' }
+    return 'stalled'
+}
+
+Export-ModuleMember -Function ConvertFrom-MultiLikeFfmpegProgress, Get-MultiLikeSourceState
