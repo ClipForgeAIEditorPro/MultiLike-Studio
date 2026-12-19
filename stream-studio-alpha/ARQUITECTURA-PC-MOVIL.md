@@ -22,10 +22,10 @@ La cámara del teléfono no es requisito ni fuente principal. La emisión direct
 ### Aplicación Android
 
 - En esta iteración consulta la laptop por USB ADB reverse; la detección y emparejamiento Wi-Fi autenticado todavía no están implementados.
-- Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema.
-- La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado/URL RTSP. SceneEditorActivity decodifica hasta dos streams de vídeo simultáneos con Media3 RTSP sobre TCP; muestra juego/ventana como fondo y webcam como PiP, permite arrastrar, cambiar tamaño con pellizco y traer al frente, y guarda el layout local en el teléfono. El audio se lista aparte sin mezclarse.
-- Permite ordenar capas, mover, escalar, recortar, ajustar visibilidad y volumen de cada fuente, y preparar cambios antes de aplicarlos al directo.
-- Mezcla audio por fuente, mantiene sincronía A/V y codifica una salida final. Inicialmente una salida RTMP real; multistream y Dual Canvas vendrán después de validar el motor base.
+- Presenta cada fuente como una entrada seleccionable e independiente: juego/ventana, cámara, micrófono y audio del sistema. La pantalla de fuentes inicia y detiene cada publisher por separado y muestra su estado/URL RTSP.
+- El editor de escena muestra hasta dos vídeos RTSP (juego/ventana de fondo y webcam PiP), permite arrastrar, cambiar tamaño con pellizco y ordenar capas, y conserva el layout en el teléfono. El servicio de emisión abre esos streams para el compositor GL y los conecta a RootEncoder mediante superficies `SurfaceFilterRender`; no captura la interfaz de control.
+- Las pistas RTSP de micrófono y audio del sistema se decodifican con Media3 a PCM estéreo de 48 kHz y entran a `PcmMixAudioSource`, que mezcla con ganancias independientes. El editor expone controles separados por pista.
+- La escena compuesta se codifica y envía desde Android a **un destino RTMP/RTMPS por sesión**. El servicio conserva estado, permite detener desde la notificación y aplica reintentos de red acotados. Aún no hay fan-out a varios destinos ni Dual Canvas.
 
 ## Separación de transporte y control
 
@@ -56,19 +56,19 @@ Las ventanas usan identidad de sesión (proceso + handle), por lo que el ID pued
 
 ## Estado real frente al objetivo
 
-Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente de control limitado a 127.0.0.1 y USB ADB; endpoints para estado e inicio/parada; workers de captura separados; publishers RTSP independientes y pruebas de CI para el parser, API y construcción de comandos. Android presenta el catálogo y controla cada worker de forma individual.
+Implementado ahora: catálogo versionado de ventanas/cámaras/micrófonos/audio WASAPI; agente Windows loopback-only con control por USB ADB; captura independiente y publisher RTSP por fuente; selección e inicio/parada desde Android; lienzo 16:9 con hasta dos capas de vídeo movibles/redimensionables; superficies GL conectadas al encoder RootEncoder; decodificación y mezcla PCM estéreo de micrófono/audio del sistema con volumen separado; salida RTMP/RTMPS desde el celular a un destino; perfiles H.264 adaptativos, reintentos acotados y notificación de parada. El APK 0.12.0-lab superó pruebas unitarias y compilación Android CI.
 
-Pendiente: validar físicamente cámaras/audio en laptop y preview RTSP en Motorola; conectar el compositor de capas al input de encoder RootEncoder; añadir mezcla independiente de micrófono y audio de sistema; salida RTMP de la escena compuesta; persistencia/edición avanzada (recorte, bloqueo, deshacer/rehacer). La vista previa usa Media3 PlayerView y no es aún el compositor que alimenta el encoder. La ruta de juego usa GDI provisional y debe migrar a Windows Graphics Capture/D3D11 después de medir.
+Pendiente: validar físicamente en el Motorola el descubrimiento por USB, streams de vídeo/audio reales, sincronía A/V, emisión RTMP privada, reconexión, estabilidad prolongada, temperatura y consumo. La vista previa del editor y el servicio de emisión pueden abrir decodificadores separados para los mismos RTSP, por lo que se debe medir y optimizar el coste de decodificación. La ruta de juego usa GDI provisional; debe migrar a Windows Graphics Capture/D3D11 después de medir. También faltan selección avanzada/recorte/bloqueo/deshacer, overlays, Dual Canvas, varios destinos RTMP simultáneos, pairing Wi-Fi autenticado y gestión protegida de credenciales con Android Keystore.
 
 ## Orden de implementación
 
-1. Validar físicamente los publishers independientes y la conexión RTSP por USB en el Motorola.
-2. Validar la previsualización RTSP por USB y medir decodificación, FPS, latencia y temperatura del Motorola.
-3. Crear un compositor de vídeo de varias superficies y conectarlo al encoder RootEncoder sin capturar la interfaz de controles.
-4. Mezclar micrófono + audio del sistema de la laptop con control de volumen individual y sincronía A/V.
-5. Transmitir esa escena compuesta por RTMP desde el celular y validar reconexión/temperatura.
-6. Añadir recorte, bloqueo, orden persistente y edición sin pérdida de layout.
-7. Reemplazar GDI por Windows Graphics Capture/D3D11 y medir CPU/GPU/QSV.
-8. Dual Canvas y multistream una vez validada una emisión móvil completa.
+1. Validar físicamente en el Motorola el catálogo, arranque/parada de fuentes y vídeo RTSP por USB.
+2. Probar una escena real (juego + webcam) y audio real (micrófono + WASAPI) con un destino RTMP privado; medir sincronía, FPS, latencia, temperatura y estabilidad de 20–30 minutos.
+3. Reducir la decodificación duplicada entre vista previa y emisión; perfilar memoria, CPU/GPU y uso de MediaCodec en el Motorola.
+4. Mejorar selección de fuentes, orden, recorte, bloqueo, visibilidad, deshacer/rehacer y overlays sin perder el layout.
+5. Reemplazar GDI por Windows Graphics Capture/D3D11 y medir CPU/GPU/QSV.
+6. Añadir destinos RTMP múltiples compartiendo una codificación cuando los perfiles sean compatibles, o encoders independientes cuando sea necesario.
+7. Implementar Dual Canvas con composiciones horizontal/vertical independientes y fuentes compartidas.
+8. Añadir pairing Wi-Fi autenticado y proteger credenciales con Android Keystore antes de habilitar redes locales abiertas.
 
 No declarar un bloque terminado solo porque compile: cada bloque requiere pruebas de integración y medición en hardware real.
