@@ -173,6 +173,7 @@ try {
     Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe" $wgcHelper 'Capturador de ventanas y juegos (WGC)' 1024
     # Refresh the local control scripts so this setup also updates an existing installation.
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/server-only.ps1" (Join-Path $PSScriptRoot 'server-only.ps1') 'Controlador del servidor local' 1024
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/mediamtx.yml" (Join-Path $PSScriptRoot 'mediamtx.yml') 'Configuración del servidor MediaMTX' 100
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/AGENTE-LOCAL.ps1" (Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1') 'Agente de captura local' 1024
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/INICIAR-SERVIDOR-LOCAL.cmd" (Join-Path $PSScriptRoot 'INICIAR-SERVIDOR-LOCAL.cmd') 'Iniciador del servidor local' 100
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/CAPTURA-FUENTE.ps1" (Join-Path $PSScriptRoot 'CAPTURA-FUENTE.ps1') 'Capturador de fuentes' 3000
