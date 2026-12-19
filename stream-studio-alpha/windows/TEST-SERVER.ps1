@@ -1,4 +1,4 @@
-# Static regression checks for MediaMTX startup and its user-facing diagnostics.
+# Static regression checks for MediaMTX startup, diagnostics and package delivery.
 $ErrorActionPreference = 'Stop'
 $serverScript = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'server-only.ps1') -Raw
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'mediamtx.yml') -Raw
@@ -32,8 +32,7 @@ foreach ($setting in @(
         throw "MediaMTX configuration is missing or changed unexpectedly: $setting"
     }
 }
-if ($config -match '(?m)^\s*(rtsp|rtmp|hls|webrtc|srt):\s*(yes|no)\s*Write-Host 'MediaMTX startup configuration and diagnostics tests passed.'
-) {
+if ($config -match '(?m)^\s*(rtsp|rtmp|hls|webrtc|srt):\s*(yes|no)\s*$') {
     throw 'MediaMTX boolean settings must use explicit true/false values.'
 }
 if ($setup -notmatch 'Update-PublishedAsset .*studio-core-windows-latest/mediamtx\.yml') {
@@ -42,4 +41,4 @@ if ($setup -notmatch 'Update-PublishedAsset .*studio-core-windows-latest/mediamt
 if ($workflow -notmatch 'stream-studio-alpha/windows/mediamtx\.yml') {
     throw 'The Windows release workflow must publish mediamtx.yml for the installer.'
 }
-Write-Host 'MediaMTX startup configuration and diagnostics tests passed.'
+Write-Host 'MediaMTX startup configuration, diagnostics and package tests passed.'
