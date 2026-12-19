@@ -199,3 +199,9 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 - Extraída la decisión de estado del worker a `Get-MultiLikeSourceState`, con precedencia explícita: proceso terminado → `failed`; medios recientes → `active`; dentro de la gracia inicial → `starting`; proceso vivo sin medios tras la gracia → `stalled`.
 - Añadidas pruebas de integración para los cuatro casos, incluyendo la transición de worker silencioso después de la ventana de inicio. Esto verifica la política sin depender de tiempos reales de captura.
 - La prueba no simula WGC ni garantiza que el juego siga entregando fotogramas; la aceptación de captura real y de recuperación tras pérdida de señal sigue pendiente en Windows físico y Motorola.
+
+
+## Ventana de inicio WGC y política de estado — 2026-12-19
+- Ampliada la ventana de espera del agente Windows de 7 a 15 segundos para no matar una fuente durante la inicialización WGC o la llegada del primer fotograma. El timeout de lectura se amplía a 20 segundos únicamente en la petición Android de inicio de fuente; las demás peticiones mantienen 10 segundos.
+- La decisión `active/starting/stalled/failed` se extrae a una función determinista y se prueba con cuatro casos. La prueba de integración verifica la invocación desde el agente y la ventana de inicio de 15 segundos.
+- Validación CI en curso al registrar este bloque. La ventana mayor reduce falsos fallos de arranque, pero no resuelve ventanas minimizadas ni garantiza que un juego siga renderizando cuando pierde el foco.
