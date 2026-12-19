@@ -14,9 +14,10 @@ Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorA
 # Verify the exported function by its command name and owning module.
 # Get-Command does not consistently resolve the Module\Function-qualified form
 # used for invocation, so checking that qualified string can reject a valid import.
-$builderCommand = Get-Command -Name 'New-MultiLikeCaptureArguments' -Module 'CaptureCommandBuilder' -ErrorAction SilentlyContinue
+$builderCommand = Get-Command -Name 'New-MultiLikeCaptureArguments' -ErrorAction SilentlyContinue
 if (-not $builderCommand) {
-    throw ("El módulo se importó, pero no exportó New-MultiLikeCaptureArguments: " + (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'))
+    $loadedModules = @(Get-Module | ForEach-Object { $_.Name }) -join ', '
+    throw ("No se pudo resolver New-MultiLikeCaptureArguments después de importar CaptureCommandBuilder.psm1. Módulos cargados: " + $loadedModules + ". Comprueba el archivo CaptureCommandBuilder.psm1.")
 }
 
 function Find-LocalTool([string]$Name) {
@@ -41,7 +42,7 @@ if (-not $source) { throw 'The source is no longer available. Refresh the catalo
 
  # SourceId is already validated by the mandatory parameter pattern above.
 $rtspUrl = 'rtsp://127.0.0.1:8554/' + $SourceId
-$ffmpegArguments = @(CaptureCommandBuilder\New-MultiLikeCaptureArguments -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
+$ffmpegArguments = @(& $builderCommand -Source $source -RtspUrl $rtspUrl -Fps $Fps -Height $Height -VideoBitrateKbps $VideoBitrateKbps)
 
 if ($source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') {
     $wgcHelper = Find-LocalTool 'multilike-capture-wgc'
