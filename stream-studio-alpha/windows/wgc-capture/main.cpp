@@ -351,11 +351,13 @@ namespace {
         }
 
         std::thread outputThread([&]() {
+            // Use an absolute cadence. Sleeping for one full frame AFTER each
+            // write adds processing time to every period and silently lowers FPS.
             const auto frameDuration = std::chrono::microseconds(1000000 / options.fps);
-            auto lastCaptureReport = std::chrono::steady_clock::now();
+            auto nextFrame = std::chrono::steady_clock::now();
+            auto lastCaptureReport = nextFrame;
             uint64_t lastCaptureCount = 0;
             while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
-                const auto nextFrame = std::chrono::steady_clock::now() + frameDuration;
                 bool ready = false;
                 {
                     std::lock_guard<std::mutex> lock(frameMutex);
@@ -382,11 +384,17 @@ namespace {
                     const double capturedFps =
                         static_cast<double>(currentCaptureCount - lastCaptureCount) / reportElapsed;
                     std::cerr << "captured_fps=" << std::fixed << std::setprecision(2)
-                        << capturedFps << "\n";
+                        << capturedFps << "\\n";
                     std::cerr.flush();
                     lastCaptureCount = currentCaptureCount;
                     lastCaptureReport = reportNow;
                 }
+
+                nextFrame += frameDuration;
+                const auto now = std::chrono::steady_clock::now();
+                // If downstream backpressure made us miss a deadline, do not
+                // burst stale frames to catch up; resume on the next future slot.
+                if (nextFrame < now) nextFrame = now + frameDuration;
                 std::this_thread::sleep_until(nextFrame);
             }
         });
