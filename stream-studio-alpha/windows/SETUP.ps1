@@ -106,9 +106,9 @@ try {
     $ffmpegVersion = & $ffmpeg -hide_banner -version 2>&1 | Select-Object -First 1
     if ($LASTEXITCODE -ne 0) { throw 'FFmpeg no superó la comprobación de ejecución.' }
     $encoderList = (& $ffmpeg -hide_banner -encoders 2>&1 | Out-String)
-    $filterList = (& $ffmpeg -hide_banner -filters 2>&1 | Out-String)
+    $deviceList = (& $ffmpeg -hide_banner -devices 2>&1 | Out-String)
     if ($encoderList -notmatch 'h264_qsv') { throw 'El FFmpeg descargado no incluye el encoder h264_qsv.' }
-    if ($filterList -notmatch 'gdigrab') { throw 'El FFmpeg descargado no incluye captura GDI.' }
+    if ($deviceList -notmatch 'gdigrab') { throw 'El FFmpeg descargado no incluye el dispositivo de captura GDI (gdigrab).' }
     $mtxVersion = & $mediamtx --version 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw 'MediaMTX no superó la comprobación de ejecución.' }
     $adbVersion = & $adb version 2>&1 | Select-Object -First 1
