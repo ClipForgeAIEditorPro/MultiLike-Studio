@@ -29,8 +29,8 @@ try {
     if (-not $health -or -not $health.ok -or $health.apiVersion -ne 2) {
         throw 'The local agent health endpoint returned an invalid response.'
     }
-    if ($health.windowCaptureBackend -ne 'gdi') {
-        throw 'The local agent must keep GDI as the default window capture backend.'
+    if ($health.windowCaptureBackend -ne 'wgc') {
+        throw 'The local agent must use WGC as the default game/window capture backend.'
     }
     if (-not $health.videoEncoder -or $health.videoEncoder.name -ne 'h264_qsv') {
         throw 'The health endpoint must report the exact video encoder used by source publishers.'
