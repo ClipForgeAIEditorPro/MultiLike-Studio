@@ -502,6 +502,7 @@ class RtmpCameraStreamService : Service(), ConnectChecker {
 
                 val streamClient = candidate.getStreamClient() as? RtmpStreamClient
                     ?: throw IllegalStateException("El cliente RTMP no está disponible.")
+                streamClient.setLogs(false)
                 streamClient.setReTries(RtmpRetryPolicy.MAX_ATTEMPTS)
                 streamClient.shouldFailOnRead(true)
                 streamClient.shouldSendPings(true)

@@ -151,6 +151,12 @@ Pendiente de validar físicamente: instalar/ejecutar el APK en Motorola, permiso
 
 
 
+## Protección de credenciales RTMP
+- Los clientes RootEncoder del modo RTMP autónomo y del adaptador multistream tienen desactivados sus logs internos, porque el destino puede incluir la clave privada en la URL.
+- Las claves no se guardan en SharedPreferences ni en la biblioteca de escenas. Los campos de clave principal y destinos adicionales se limpian cuando el servicio recibe la orden de inicio, en los caminos de error y al salir de la pantalla.
+- Los callbacks de conexión usan mensajes genéricos; no muestran ni registran la URL del destino ni el texto sin filtrar del proveedor.
+- La protección criptográfica con Android Keystore sigue siendo requisito si se implementa persistencia futura de destinos/credenciales; no se declara implementada mientras las claves no se almacenen.
+
 ## Diagnóstico de rendimiento Dual Canvas — rama `studio/core-engine`
 - Añadido panel de diagnóstico que se actualiza cada 3 segundos durante la emisión y se detiene al cerrar los pipelines. No muestra endpoints, claves ni URLs privadas.
 - Por cada lienzo muestra resolución y FPS objetivo, FPS de salida informados por el callback de RootEncoder, bitrate actual cuando el motor lo reporta y número de decodificadores RTSP activos. Los FPS de salida corresponden a cuadros producidos por el encoder/entregados al camino de emisión de RootEncoder; no certifican la recepción en el servidor remoto.

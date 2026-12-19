@@ -842,6 +842,11 @@ class SceneEditorActivity : Activity() {
         super.onPause()
     }
 
+    private fun clearDestinationCredentials() {
+        if (::keyInput.isInitialized) keyInput.text?.clear()
+        if (::additionalDestinationsInput.isInitialized) additionalDestinationsInput.text?.clear()
+    }
+
     private fun startSceneBroadcast() {
         val server = serverInput.text?.toString().orEmpty()
         val key = keyInput.text?.toString().orEmpty()
@@ -849,7 +854,7 @@ class SceneEditorActivity : Activity() {
             RtmpEndpointBuilder.build(server, key)
         } catch (error: IllegalArgumentException) {
             status.text = error.message ?: "Revisa el servidor y la clave."
-            keyInput.text?.clear()
+            clearDestinationCredentials()
             return
         }
 
@@ -873,8 +878,7 @@ class SceneEditorActivity : Activity() {
             .toList()
         if (extraLines.size > 3) {
             status.text = "Puedes añadir como máximo tres destinos adicionales."
-            keyInput.text?.clear()
-            additionalDestinationsInput.text?.clear()
+            clearDestinationCredentials()
             return
         }
         try {
@@ -900,8 +904,7 @@ class SceneEditorActivity : Activity() {
             }
         } catch (error: IllegalArgumentException) {
             status.text = error.message ?: "Revisa los destinos adicionales."
-            keyInput.text?.clear()
-            additionalDestinationsInput.text?.clear()
+            clearDestinationCredentials()
             return
         }
 
@@ -925,7 +928,7 @@ class SceneEditorActivity : Activity() {
         }
         if (videoInputs.isEmpty()) {
             status.text = "Activa al menos el juego o la webcam antes de emitir."
-            keyInput.text?.clear()
+            clearDestinationCredentials()
             return
         }
 
@@ -995,16 +998,14 @@ class SceneEditorActivity : Activity() {
             } else {
                 startService(intent)
             }
-            keyInput.text?.clear()
-            additionalDestinationsInput.text?.clear()
+            clearDestinationCredentials()
             broadcastActive = true
             startBroadcastButton.isEnabled = false
             stopBroadcastButton.isEnabled = true
             refreshButton.isEnabled = false
             status.text = "Preparando la emisión y su monitor compuesto…"
         } catch (error: Exception) {
-            keyInput.text?.clear()
-            additionalDestinationsInput.text?.clear()
+            clearDestinationCredentials()
             broadcastActive = false
             livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
             layers.forEach { it.frame.visibility = View.VISIBLE }
@@ -2560,11 +2561,11 @@ class SceneEditorActivity : Activity() {
         activityStarted = false
         if (pendingBroadcastStart != null && !broadcastActive) {
             pendingBroadcastStart = null
-            keyInput.text?.clear()
             removeBroadcastPreviewView(sendDetach = false)
         } else if (broadcastActive) {
             requestServicePreviewDetach()
         }
+        clearDestinationCredentials()
         if (layers.isNotEmpty()) {
             persistLayouts()
             if (broadcastActive && layers.all { it.player == null }) {
