@@ -87,6 +87,34 @@ class BroadcastDestinationPolicyTest {
 
 
 class SceneOutputRoutingPolicyTest {
+
+    @Test
+    fun parsesHumanReadableDestinationCanvasLabels() {
+        assertEquals(
+            SceneCanvasProfile.LANDSCAPE_16_9,
+            SceneCanvasProfile.fromDestinationLabel("horizontal")
+        )
+        assertEquals(
+            SceneCanvasProfile.LANDSCAPE_16_9,
+            SceneCanvasProfile.fromDestinationLabel("16:9")
+        )
+        assertEquals(
+            SceneCanvasProfile.PORTRAIT_9_16,
+            SceneCanvasProfile.fromDestinationLabel("vertical")
+        )
+        assertEquals(
+            SceneCanvasProfile.PORTRAIT_9_16,
+            SceneCanvasProfile.fromDestinationLabel("9:16")
+        )
+    }
+
+    @Test
+    fun rejectsUnknownDestinationCanvasLabels() {
+        assertThrows(IllegalArgumentException::class.java) {
+            SceneCanvasProfile.fromDestinationLabel("square")
+        }
+    }
+
     private fun destination(
         id: String,
         profile: SceneCanvasProfile,
