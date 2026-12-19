@@ -314,26 +314,15 @@ class SceneBroadcastService : Service(), ConnectChecker {
         stopPipelineOnly()
         publishStatus("Emisión detenida")
         stopForegroundSession()
+        markInactive()
         stopSelf()
     }
 
     private fun stopSceneAfterFailure() {
         stopPipelineOnly()
         stopForegroundSession()
+        markInactive()
         stopSelf()
-    }
-
-    private fun markInactive() {
-        getSharedPreferences(STATUS_PREFS, MODE_PRIVATE).edit()
-            .putBoolean(STATUS_ACTIVE, false)
-            .putBoolean(STATUS_LIVE, false)
-            .apply()
-        sendBroadcast(
-            Intent(ACTION_STATUS).apply {
-                setPackage(packageName)
-                putExtra(EXTRA_STATUS_MESSAGE, "Emisión detenida")
-            }
-        )
     }
 
     private fun publishStatus(message: String) {
