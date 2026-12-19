@@ -23,6 +23,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.SeekBar
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.media3.common.C
@@ -203,6 +204,10 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun buildInterface() {
+        val rootScroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(22), dp(16), dp(14))
@@ -416,7 +421,7 @@ class SceneEditorActivity : Activity() {
         ).apply { setPadding(0, dp(12), 0, dp(4)) })
         audioList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(audioList, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
         refreshButton = Button(this).apply {
@@ -500,7 +505,10 @@ class SceneEditorActivity : Activity() {
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(4), 0, 0) })
 
-        setContentView(root)
+        rootScroll.addView(root, ScrollView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        setContentView(rootScroll)
         canvas.post { updateCanvasAspect() }
     }
 
@@ -1163,6 +1171,9 @@ class SceneEditorActivity : Activity() {
             scaleDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Keep a layer drag/pinch gesture from being interpreted as
+                    // a vertical ScrollView gesture.
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
                     // Undo/redo and live layout updates can change the frame tag
                     // without changing this touch listener's captured variables.
                     // Always begin a new gesture from the currently rendered layout.
@@ -1202,6 +1213,7 @@ class SceneEditorActivity : Activity() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
                     flushPendingLiveLayerUpdates()
                     commitLayoutGesture()
                     gestureLocked = false
