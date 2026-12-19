@@ -1,0 +1,441 @@
+package com.streamstudio.lab
+
+import android.app.Activity
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+@UnstableApi
+class SceneEditorActivity : Activity() {
+    private data class VideoLayer(
+        val stream: PcActiveStream,
+        val frame: FrameLayout,
+        val player: ExoPlayer,
+        val layout: SceneLayerLayout,
+        val stateLabel: TextView
+    )
+
+    private val worker = Executors.newSingleThreadExecutor()
+    private val layers = mutableListOf<VideoLayer>()
+    private lateinit var canvas: FrameLayout
+    private lateinit var status: TextView
+    private lateinit var audioList: LinearLayout
+    private lateinit var refreshButton: Button
+    private var loading = false
+    private var unsupportedVideoCount = 0
+    private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun label(value: String, size: Float, color: Int = Color.WHITE) =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildInterface()
+        refreshScene()
+    }
+
+    private fun buildInterface() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(22), dp(16), dp(14))
+            setBackgroundColor(Color.rgb(17, 19, 25))
+        }
+
+        root.addView(label("MULTILIKE · ESCENA", 13f, Color.rgb(72, 207, 231)))
+        root.addView(label("Organiza tu directo", 25f))
+        root.addView(label(
+            "El juego ocupa el lienzo y la webcam aparece encima. Arrastra las capas y pellizca para cambiar su tamaño. Toca una capa para traerla al frente.",
+            13f,
+            Color.rgb(170, 177, 190)
+        ).apply { setPadding(0, dp(6), 0, dp(12)) })
+
+        status = label("Buscando señales activas…", 13f, Color.rgb(219, 225, 235))
+        root.addView(status)
+
+        canvas = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+            contentDescription = "Lienzo de composición de fuentes de laptop"
+        }
+        root.addView(canvas, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(220)
+        ).apply { topMargin = dp(10); bottomMargin = dp(8) })
+
+        root.addView(label(
+            "VISTA PREVIA · RTSP por USB",
+            10f,
+            Color.rgb(72, 207, 231)
+        ))
+        root.addView(label(
+            "Audio separado",
+            14f
+        ).apply { setPadding(0, dp(12), 0, dp(4)) })
+        audioList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(audioList, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        refreshButton = Button(this).apply {
+            text = "Actualizar señales"
+            setOnClickListener { refreshScene() }
+        }
+        root.addView(refreshButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
+        ).apply { topMargin = dp(8) })
+
+        root.addView(label(
+            "Esta vista previa organiza las fuentes. La mezcla de audio y la salida RTMP de esta escena todavía se conectarán al motor final.",
+            11f,
+            Color.rgb(145, 154, 170)
+        ).apply { setPadding(0, dp(8), 0, 0) })
+
+        setContentView(root)
+        canvas.post { updateCanvasAspect() }
+    }
+
+    private fun updateCanvasAspect() {
+        val width = canvas.width
+        if (width <= 0) return
+        val params = canvas.layoutParams
+        val desiredHeight = (width * 9f / 16f).roundToInt()
+        if (params.height != desiredHeight) {
+            params.height = desiredHeight
+            canvas.layoutParams = params
+        }
+        layers.forEach { applyLayerLayout(it.frame, it.layout) }
+    }
+
+    private fun refreshScene() {
+        if (loading) return
+        loading = true
+        refreshButton.isEnabled = false
+        status.text = "Consultando las capturas de tu laptop…"
+
+        worker.execute {
+            try {
+                val streams = PcAgentClient.fetchStreams()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loading = false
+                    refreshButton.isEnabled = true
+                    buildScene(streams)
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loading = false
+                    refreshButton.isEnabled = true
+                    releaseLayers()
+                    status.text = error.message ?: "No se pudo consultar la laptop."
+                    audioList.removeAllViews()
+                }
+            }
+        }
+    }
+
+    private fun buildScene(streams: List<PcActiveStream>) {
+        releaseLayers()
+        audioList.removeAllViews()
+
+        val active = streams.filter { it.state == "active" }
+        val videos = active.filter { it.kind == "window" || it.kind == "camera" }
+            .sortedBy { if (it.kind == "window") 0 else 1 }
+        val audio = active.filter { it.kind == "microphone" || it.kind == "system_audio" }
+
+        unsupportedVideoCount = (videos.size - 2).coerceAtLeast(0)
+        val selectedVideos = videos.take(2)
+
+        if (selectedVideos.isEmpty()) {
+            status.text = "No hay vídeo activo. Inicia el juego o la webcam desde Fuentes de mi laptop."
+            canvas.addView(label(
+                "ACTIVA UNA VENTANA / JUEGO O UNA CÁMARA",
+                13f,
+                Color.rgb(180, 190, 205)
+            ).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+            }, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        } else {
+            status.text = "Recibiendo " + selectedVideos.size + " señal(es) de vídeo por USB."
+            canvas.post {
+                updateCanvasAspect()
+                selectedVideos.forEachIndexed { index, stream ->
+                    addVideoLayer(stream, index, selectedVideos.size)
+                }
+                if (unsupportedVideoCount > 0) {
+                    status.text += " · " + unsupportedVideoCount + " señal(es) adicional(es) no mostradas para proteger el rendimiento."
+                }
+            }
+        }
+
+        if (audio.isEmpty()) {
+            audioList.addView(label(
+                "No hay micrófono ni audio del sistema activo.",
+                12f,
+                Color.rgb(145, 154, 170)
+            ))
+        } else {
+            audio.forEach { stream ->
+                audioList.addView(label(
+                    (if (stream.kind == "microphone") "MICRÓFONO · " else "AUDIO DEL SISTEMA · ") + stream.displayName,
+                    12f,
+                    Color.rgb(190, 200, 215)
+                ).apply { setPadding(dp(4), dp(5), dp(4), dp(5)) })
+            }
+        }
+    }
+
+    private fun addVideoLayer(stream: PcActiveStream, index: Int, total: Int) {
+        if (canvas.width <= 0 || isFinishing || isDestroyed) return
+        val stored = loadLayout(stream.sourceId)
+        val initial = stored ?: if (stream.kind == "window" && index == 0 && total > 1) {
+            SceneLayoutPolicy.defaultFor("window", 0)
+        } else if (index == 0 && stream.kind == "window") {
+            SceneLayoutPolicy.defaultFor("window", 0)
+        } else if (index == 0 && total == 1) {
+            SceneLayerLayout(0f, 0f, 1f, 0)
+        } else {
+            SceneLayoutPolicy.defaultFor(stream.kind, index)
+        }
+        val layout = SceneLayoutPolicy.clamp(initial)
+
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(24, 27, 34))
+            clipChildren = true
+            clipToPadding = true
+            elevation = (index + 1) * dp(3).toFloat()
+            contentDescription = "Capa " + stream.displayName
+        }
+
+        val playerView = PlayerView(this).apply {
+            useController = false
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            setShutterBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.BLACK)
+        }
+        frame.addView(playerView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        val titleBar = label(stream.displayName, 10f).apply {
+            setBackgroundColor(0xB8000000.toInt())
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            maxLines = 1
+            isSingleLine = true
+        }
+        frame.addView(titleBar, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        ))
+
+        val stateLabel = label("Conectando…", 9f, Color.rgb(91, 214, 159)).apply {
+            setBackgroundColor(0xB8000000.toInt())
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+        }
+        frame.addView(stateLabel, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START
+        ))
+
+        val player = ExoPlayer.Builder(this)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(300, 1_000, 100, 250)
+                    .build()
+            )
+            .build()
+        player.volume = 0f
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+            .build()
+        playerView.player = player
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                stateLabel.text = when (playbackState) {
+                    Player.STATE_BUFFERING -> "Conectando señal…"
+                    Player.STATE_READY -> "Señal recibida"
+                    Player.STATE_ENDED -> "Señal finalizada"
+                    else -> "Preparando…"
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                stateLabel.text = "Error de señal"
+                status.text = "No se pudo recibir " + stream.displayName + ": " + (error.message ?: error.errorCodeName)
+            }
+        })
+
+        val rtspSource = RtspMediaSource.Factory()
+            .setForceUseRtpTcp(true)
+            .createMediaSource(MediaItem.fromUri(stream.streamUrl))
+        player.setMediaSource(rtspSource)
+        player.prepare()
+        player.playWhenReady = true
+
+        val layer = VideoLayer(stream, frame, player, layout, stateLabel)
+        layers.add(layer)
+        canvas.addView(frame)
+        applyLayerLayout(frame, layout)
+        attachGestures(layer)
+    }
+
+    private fun attachGestures(layer: VideoLayer) {
+        var x = layer.layout.x
+        var y = layer.layout.y
+        var width = layer.layout.width
+        var downX = 0f
+        var downY = 0f
+        var originX = x
+        var originY = y
+
+        val scaleDetector = ScaleGestureDetector(this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    width = (width * detector.scaleFactor).coerceIn(0.18f, 1f)
+                    x = (x + (originX - x) * 0.1f).coerceIn(0f, 1f - width)
+                    y = (y + (originY - y) * 0.1f).coerceIn(0f, 1f - width)
+                    updateLayer(layer, x, y, width)
+                    return true
+                }
+            })
+
+        layer.frame.setOnTouchListener { view, event ->
+            scaleDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    originX = x
+                    originY = y
+                    view.bringToFront()
+                    canvas.invalidate()
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (!scaleDetector.isInProgress && event.pointerCount == 1) {
+                        val canvasWidth = canvas.width.toFloat().coerceAtLeast(1f)
+                        val canvasHeight = canvas.height.toFloat().coerceAtLeast(1f)
+                        val dx = (event.rawX - downX) / canvasWidth
+                        val dy = (event.rawY - downY) / canvasHeight
+                        x = (originX + dx).coerceIn(0f, 1f - width)
+                        y = (originY + dy).coerceIn(0f, 1f - width)
+                        updateLayer(layer, x, y, width)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    persistLayouts()
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun updateLayer(layer: VideoLayer, x: Float, y: Float, width: Float) {
+        val layout = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x, y, width, canvas.indexOfChild(layer.frame))
+        )
+        layer.frame.tag = layout
+        applyLayerLayout(layer.frame, layout)
+    }
+
+    private fun applyLayerLayout(frame: FrameLayout, layout: SceneLayerLayout) {
+        val canvasWidth = canvas.width
+        val canvasHeight = canvas.height
+        if (canvasWidth <= 0 || canvasHeight <= 0) return
+
+        val width = (canvasWidth * layout.width).roundToInt().coerceAtLeast(dp(64))
+        val height = if (layout.width >= 0.999f && layout.x == 0f && layout.y == 0f) {
+            canvasHeight
+        } else {
+            (width * 9f / 16f).roundToInt()
+        }
+        val params = FrameLayout.LayoutParams(width, height)
+        params.leftMargin = (canvasWidth * layout.x).roundToInt()
+        params.topMargin = (canvasHeight * layout.y).roundToInt()
+        frame.layoutParams = params
+    }
+
+    private fun loadLayout(sourceId: String): SceneLayerLayout? {
+        val root = runCatching { JSONObject(prefs.getString("layouts", "{}") ?: "{}") }.getOrNull()
+            ?: return null
+        val item = root.optJSONObject(sourceId) ?: return null
+        return SceneLayerLayout(
+            x = item.optDouble("x", 0.0).toFloat(),
+            y = item.optDouble("y", 0.0).toFloat(),
+            width = item.optDouble("width", 0.30).toFloat(),
+            z = item.optInt("z", 0)
+        )
+    }
+
+    private fun persistLayouts() {
+        val root = JSONObject()
+        layers.forEach { layer ->
+            val layout = (layer.frame.tag as? SceneLayerLayout)
+                ?: SceneLayerLayout(
+                    x = 0f, y = 0f, width = 1f,
+                    z = canvas.indexOfChild(layer.frame).coerceAtLeast(0)
+                )
+            root.put(layer.stream.sourceId, JSONObject()
+                .put("x", layout.x)
+                .put("y", layout.y)
+                .put("width", layout.width)
+                .put("z", canvas.indexOfChild(layer.frame).coerceAtLeast(0)))
+        }
+        prefs.edit().putString("layouts", root.toString()).apply()
+    }
+
+    private fun releaseLayers() {
+        layers.forEach { layer ->
+            layer.frame.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)
+            layer.player.stop()
+            layer.player.release()
+            layer.frame.removeAllViews()
+        }
+        layers.clear()
+        canvas.removeAllViews()
+    }
+
+    override fun onDestroy() {
+        releaseLayers()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+}
