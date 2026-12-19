@@ -40,6 +40,12 @@ try {
         [string]::IsNullOrWhiteSpace([string]$health.videoEncoder.message)) {
         throw 'The Quick Sync diagnostic must always report availability, reason and a user-facing message.'
     }
+    if (-not $health.videoProcessing -or $health.videoProcessing.name -ne 'qsv_vpp' -or
+        $health.videoProcessing.available -isnot [bool] -or
+        [string]::IsNullOrWhiteSpace([string]$health.videoProcessing.reason) -or
+        [string]::IsNullOrWhiteSpace([string]$health.videoProcessing.message)) {
+        throw 'The agent must report whether optional GPU video processing was verified.'
+    }
 
     $catalog = Invoke-RestMethod -Uri "http://127.0.0.1:$port/v1/sources" -TimeoutSec 10
     if ($catalog.schemaVersion -ne 2 -or $null -eq $catalog.sources -or $null -eq $catalog.diagnostics) {
@@ -67,7 +73,7 @@ try {
     $wgcArguments = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port $wgcPort -WindowCaptureBackend wgc"
     $wgcAgentProcess = Start-Process -FilePath $powershell -ArgumentList $wgcArguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $wgcStdout -RedirectStandardError $wgcStderr
     $wgcHealth = $null
-    $wgcDeadline = (Get-Date).AddSeconds(20)
+    $wgcDeadline = (Get-Date).AddSeconds(35)
     while ((Get-Date) -lt $wgcDeadline -and -not $wgcHealth) {
         if ($wgcAgentProcess.HasExited) { throw 'The WGC-mode agent exited before becoming ready.' }
         try {

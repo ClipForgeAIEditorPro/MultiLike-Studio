@@ -4,7 +4,8 @@ param(
     [ValidateRange(10,60)][int]$Fps = 30,
     [ValidateRange(360,1080)][int]$Height = 720,
     [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500,
-    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi'
+    [ValidateSet('gdi','wgc')][string]$WindowCaptureBackend = 'gdi',
+    [switch]$UseQsvVpp
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
@@ -44,6 +45,7 @@ if ($source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') {
         Fps = $Fps
         Height = $Height
         VideoBitrateKbps = $VideoBitrateKbps
+        UseQsvVpp = $UseQsvVpp.IsPresent
     }
     $wgcExitCode = Invoke-MultiLikeWgcPublisher @wgcParameters
     exit $wgcExitCode

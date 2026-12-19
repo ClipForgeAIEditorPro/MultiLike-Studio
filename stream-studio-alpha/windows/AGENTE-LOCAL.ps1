@@ -8,6 +8,27 @@ Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'VideoEncoderCapability.psm1') -Force
 $videoEncoderStatus = Get-MultiLikeVideoEncoderStatus
+$qsvVppStatus = [pscustomobject][ordered]@{
+    name = 'qsv_vpp'
+    available = $false
+    reason = 'not_requested'
+    message = 'El procesamiento adicional por GPU se comprueba cuando WGC está activo.'
+    checkedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+}
+if ($WindowCaptureBackend -eq 'wgc') {
+    if ($videoEncoderStatus.available) {
+        $qsvVppStatus = Get-MultiLikeQsvVppStatus
+    }
+    else {
+        $qsvVppStatus = [pscustomobject][ordered]@{
+            name = 'qsv_vpp'
+            available = $false
+            reason = 'qsv_encoder_unavailable'
+            message = 'La aceleración Intel Quick Sync no está disponible; WGC usará el procesamiento compatible.'
+            checkedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+        }
+    }
+}
 $activeStreams = @{}
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
 
@@ -141,6 +162,12 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
     $stderr = Join-Path $logs ("source-" + $SourceId + ".err.log")
     $quote = [char]34
     $arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $quote$workerScript$quote -SourceId $SourceId -Fps $($captureSettings.fps) -Height $($captureSettings.height) -VideoBitrateKbps $($captureSettings.videoBitrateKbps) -WindowCaptureBackend $WindowCaptureBackend"
+    $useQsvVpp = (
+        [string]$source.kind -eq 'window' -and
+        $WindowCaptureBackend -eq 'wgc' -and
+        [bool]$qsvVppStatus.available
+    )
+    if ($useQsvVpp) { $arguments += ' -UseQsvVpp' }
 
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
@@ -160,6 +187,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             CaptureHeight = [int]$captureSettings.height
             CaptureVideoBitrateKbps = [int]$captureSettings.videoBitrateKbps
             CaptureBackend = if ([string]$source.kind -eq 'window') { $WindowCaptureBackend } else { [string]$source.backend }
+            ProcessingBackend = if ($useQsvVpp) { 'qsv-vpp' } elseif ([string]$source.kind -eq 'window' -and $WindowCaptureBackend -eq 'wgc') { 'compatible-fallback' } else { 'default' }
             Process = $process
             ProgressLogPath = $stdout
             DiagnosticsLogPath = $stderr
@@ -245,6 +273,7 @@ function Get-ActiveStreams {
             captureHeight = $entry.CaptureHeight
             captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
             captureBackend = $entry.CaptureBackend
+            captureProcessing = $entry.ProcessingBackend
             state = $state
             processId = $entry.Process.Id
             exitCode = $exitCode
@@ -274,7 +303,7 @@ try {
             $response = @{ ok = $false; error = 'not_found' }
 
             if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
-                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; windowCaptureBackend = $WindowCaptureBackend }
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; videoProcessing = $qsvVppStatus; windowCaptureBackend = $WindowCaptureBackend }
             }
             elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
                 try {

@@ -17,7 +17,8 @@ function Invoke-MultiLikeWgcPublisher {
         [Parameter(Mandatory=$true)][string]$RtspUrl,
         [ValidateRange(10,60)][int]$Fps = 30,
         [ValidateRange(360,1080)][int]$Height = 720,
-        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500
+        [ValidateRange(500,8000)][int]$VideoBitrateKbps = 2500,
+        [bool]$UseQsvVpp = $false
     )
     if ([string]$Source.kind -ne 'window') { throw 'WGC solo se admite para fuentes de ventana o juego.' }
     [long]$windowHandle = 0
@@ -70,6 +71,7 @@ function Invoke-MultiLikeWgcPublisher {
         Fps = $Fps
         Height = $Height
         VideoBitrateKbps = $VideoBitrateKbps
+        UseQsvVpp = $UseQsvVpp
     }
     $ffmpegArguments = @(New-MultiLikeWgcCaptureArguments @builderParameters)
 

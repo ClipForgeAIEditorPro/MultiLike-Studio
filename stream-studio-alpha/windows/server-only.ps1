@@ -43,7 +43,7 @@ try {
     $agentArgs = "-NoProfile -ExecutionPolicy Bypass -File $quote$agentScript$quote -Port 8766 -WindowCaptureBackend $WindowCaptureBackend"
     $agent = Start-Process -FilePath $powershell -ArgumentList $agentArgs -PassThru -WindowStyle Hidden -RedirectStandardOutput $agentLog -RedirectStandardError $agentErrorLog
     $health = $null
-    $agentDeadline = (Get-Date).AddSeconds(20)
+    $agentDeadline = (Get-Date).AddSeconds(35)
     while ((Get-Date) -lt $agentDeadline -and -not $health) {
         if ($agent.HasExited) { throw 'El agente local no pudo arrancar. Consulta logs\agent-error.log.' }
         try {
@@ -53,7 +53,7 @@ try {
             Start-Sleep -Milliseconds 200
         }
     }
-    if (-not $health -or -not $health.ok) { throw 'El agente local no respondió dentro del límite de 20 segundos.' }
+    if (-not $health -or -not $health.ok) { throw 'El agente local no respondió dentro del límite de 35 segundos.' }
     if ($health.windowCaptureBackend -ne $WindowCaptureBackend) {
         throw 'El agente informó un método de captura distinto al solicitado.'
     }
