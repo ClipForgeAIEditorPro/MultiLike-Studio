@@ -29,10 +29,11 @@ Regla: `main` permanece intacta. No publicar APKs intermedias como entregas func
 ### Android
 - Pantalla principal con accesos a Fuentes de laptop, Editor de escenas y modo autónomo.
 - Catálogo y control de publishers Windows por USB.
-- Editor actual: hasta dos capas RTSP, arrastrar/escalar y persistencia básica; no es todavía un editor profesional completo.
+- Editor actual: hasta dos capas RTSP; selección, arrastre, escala, rotación, recorte/encuadre, orden, bloqueo, visibilidad y opacidad por capa; controles accesibles mediante desplazamiento vertical y previsualización separada del monitor de salida. El historial de transformaciones permite deshacer/rehacer hasta 40 cambios. La disposición más reciente se conserva automáticamente por ID de fuente.
+- Biblioteca local de escenas: permite guardar hasta 12 presets con nombre, cargar, actualizar y eliminar. Guarda las propiedades de cada capa (incluido giro y recorte) y los niveles de micrófono/audio del sistema. Para fuentes Windows cuyo ID cambie, la carga intenta vincular por tipo solo cuando existe una única coincidencia; no inicia capturas detenidas ni adivina entre varias ventanas/cámaras.
 - Servicio de emisión de escena en primer plano, compositor basado en superficies RootEncoder, mezcla de audio PCM y salida horizontal.
 - Multidestino RTMP/RTMPS conectado mediante RootEncoder MultiStream para el mismo grupo de salida; continúa experimental hasta pruebas reales.
-- Dual Canvas 16:9 + 9:16, overlays avanzados, selección de pestaña de navegador, historial de deshacer/rehacer y gestión segura completa de credenciales no deben presentarse como terminados.
+- Siguen pendientes Dual Canvas 16:9 + 9:16, overlays avanzados, selección de pestaña de navegador y protección completa de credenciales con Android Keystore. El historial de deshacer/rehacer y la biblioteca local de escenas ya existen a nivel de código y pruebas automatizadas; su interacción y comportamiento en emisión aún requieren aceptación física en el Motorola.
 
 ## 3. Límites de captura que deben resolverse correctamente
 
