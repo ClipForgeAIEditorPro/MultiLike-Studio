@@ -24,9 +24,10 @@ internal object SceneLayoutPolicy {
 
     fun clamp(layout: SceneLayerLayout): SceneLayerLayout {
         val width = layout.width.coerceIn(0.18f, 1f)
+        val height = if (width >= 0.999f) 1f else width * 9f / 16f
         return layout.copy(
             x = layout.x.coerceIn(0f, 1f - width),
-            y = layout.y.coerceIn(0f, 1f - width),
+            y = layout.y.coerceIn(0f, 1f - height),
             width = width,
             z = layout.z.coerceAtLeast(0)
         )
