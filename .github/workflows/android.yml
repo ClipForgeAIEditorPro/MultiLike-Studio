@@ -23,13 +23,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Run unit tests and assemble debug build (retry Maven Central rate limits)
+      - name: Run unit tests, debug build and minified release build (retry Maven Central rate limits)
         shell: bash
         run: |
           set +e
           for attempt in 1 2 3; do
             output="$RUNNER_TEMP/android-unit-test-$attempt.log"
-            gradle :app:testDebugUnitTest :app:assembleDebug --stacktrace 2>&1 | tee "$output"
+            gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --stacktrace 2>&1 | tee "$output"
             status=${PIPESTATUS[0]}
             if [ "$status" -eq 0 ]; then exit 0; fi
             if [ "$attempt" -lt 3 ] && grep -Eqi '(HTTP 429|status code 429|Too Many Requests)' "$output"; then
