@@ -319,6 +319,12 @@ namespace {
         const RECT sourceRect{ 0, 0, inputWidth, inputHeight };
         const RECT streamDestRect{ 0, 0, outputWidth, outputHeight };
         const RECT outputTargetRect{ 0, 0, outputWidth, outputHeight };
+        pipeline.context->VideoProcessorSetStreamFrameFormat(
+            pipeline.processor.get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE
+        );
+        pipeline.context->VideoProcessorSetStreamAutoProcessingMode(
+            pipeline.processor.get(), 0, FALSE
+        );
         pipeline.context->VideoProcessorSetStreamSourceRect(
             pipeline.processor.get(), 0, TRUE, &sourceRect
         );

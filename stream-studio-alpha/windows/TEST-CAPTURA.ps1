@@ -72,6 +72,8 @@ foreach ($required in @(
     'inputView',
     'CreateVideoProcessorInputView',
     'VideoProcessorBlt',
+    'VideoProcessorSetStreamFrameFormat',
+    'VideoProcessorSetStreamAutoProcessingMode',
     'VideoProcessorSetStreamSourceRect',
     'VideoProcessorSetStreamDestRect',
     'VideoProcessorSetOutputTargetRect',
