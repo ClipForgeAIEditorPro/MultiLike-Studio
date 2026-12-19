@@ -1,15 +1,12 @@
 # PowerShell 5.1 integration test: import and invoke the exact capture builder.
 $ErrorActionPreference = 'Stop'
-# Reproduce the exact import order used by CAPTURA-FUENTE.ps1.
+# Reproduce the exact import order and global-scope resolution of the app.
 Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
 $modulePath = Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'
-Import-Module $modulePath -Force -ErrorAction Stop
-
-# Resolve the exported command by its public name. Do not filter on Module:
-# PowerShell versions can report imported script-module names differently.
-$builderCommand = Get-Command -Name 'New-MultiLikeCaptureArguments' -ErrorAction Stop
+$builderModule = Import-Module $modulePath -Global -Force -PassThru -ErrorAction Stop
+$builderCommand = $builderModule.ExportedCommands['New-MultiLikeCaptureArguments']
 if (-not $builderCommand) {
-    throw 'CaptureCommandBuilder.psm1 did not expose New-MultiLikeCaptureArguments.'
+    throw 'CaptureCommandBuilder.psm1 did not export New-MultiLikeCaptureArguments.'
 }
 
 $source = [pscustomobject]@{
