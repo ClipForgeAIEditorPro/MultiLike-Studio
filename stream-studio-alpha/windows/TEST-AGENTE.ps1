@@ -95,7 +95,7 @@ try {
         'Invoke-WebRequest',
         'Expand-Archive',
         'multilike-capture-wgc.exe',
-        'windows	ools',
+        'windows\tools',
         '--version'
     )) {
         if (-not $installerText.Contains($requiredText)) {
