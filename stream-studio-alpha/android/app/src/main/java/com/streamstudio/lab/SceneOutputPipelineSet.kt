@@ -73,8 +73,11 @@ internal class SceneOutputPipelineSet(
     @Volatile
     private var closed = false
 
+    val previewProfile: SceneCanvasProfile
+        get() = groups.first().profile
+
     val previewStream: StreamBase?
-        get() = runtimes[SceneCanvasProfile.LANDSCAPE_16_9]?.stream
+        get() = runtimes[previewProfile]?.stream
             ?: runtimes.values.firstOrNull()?.stream
 
     val allFailed: Boolean

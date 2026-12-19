@@ -177,6 +177,10 @@ class SceneBroadcastService : Service() {
         coordinator.prepare()
         pipelineSet = coordinator
         stream = coordinator.previewStream
+        getSharedPreferences(STATUS_PREFS, MODE_PRIVATE)
+            .edit()
+            .putString(STATUS_PREVIEW_PROFILE, coordinator.previewProfile.id)
+            .apply()
 
         request.audios.forEach { input ->
             audioReceivers += LaptopRtspAudioReceiver(
@@ -265,7 +269,10 @@ class SceneBroadcastService : Service() {
     private fun sendPreviewReady() {
         publishStatus("Monitor compuesto listo; conectando la emisión…")
         sendBroadcast(
-            Intent(ACTION_PREVIEW_READY).apply { setPackage(packageName) }
+            Intent(ACTION_PREVIEW_READY).apply {
+                putExtra(EXTRA_PREVIEW_PROFILE, pipelineSet?.previewProfile?.id)
+                setPackage(packageName)
+            }
         )
     }
 
@@ -441,6 +448,10 @@ class SceneBroadcastService : Service() {
         pipelineSet?.close()
         pipelineSet = null
         stream = null
+        getSharedPreferences(STATUS_PREFS, MODE_PRIVATE)
+            .edit()
+            .remove(STATUS_PREVIEW_PROFILE)
+            .apply()
 
         audioReceivers.forEach { runCatching { it.close() } }
         audioReceivers.clear()
@@ -572,6 +583,8 @@ class SceneBroadcastService : Service() {
         const val EXTRA_PREVIEW_SURFACE = "scene.preview.surface"
         const val EXTRA_PREVIEW_WIDTH = "scene.preview.width"
         const val EXTRA_PREVIEW_HEIGHT = "scene.preview.height"
+        const val EXTRA_PREVIEW_PROFILE = "scene.preview.profile"
+        const val PREF_PREVIEW_PROFILE = "preview_profile"
         const val EXTRA_LAYER_SOURCE_ID = "scene.layer.source_id"
         const val EXTRA_LAYER_X = "scene.layer.x"
         const val EXTRA_LAYER_Y = "scene.layer.y"
@@ -588,6 +601,7 @@ class SceneBroadcastService : Service() {
         private const val STATUS_TEXT = "status"
         private const val STATUS_ACTIVE = "active"
         private const val STATUS_LIVE = "live"
+        private const val STATUS_PREVIEW_PROFILE = PREF_PREVIEW_PROFILE
         private const val CHANNEL_ID = "multilike_scene"
         private const val NOTIFICATION_ID = 7311
         private const val STOP_REQUEST_CODE = 7312

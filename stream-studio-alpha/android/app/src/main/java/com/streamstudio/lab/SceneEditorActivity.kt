@@ -153,7 +153,9 @@ class SceneEditorActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 SceneBroadcastService.ACTION_PREVIEW_READY -> {
-                    showComposedOutputPreview()
+                    showComposedOutputPreview(
+                        intent.getStringExtra(SceneBroadcastService.EXTRA_PREVIEW_PROFILE)
+                    )
                     return
                 }
                 SceneBroadcastService.ACTION_PREVIEW_FAILED -> {
@@ -181,6 +183,7 @@ class SceneEditorActivity : Activity() {
                     message.contains("rechazó", ignoreCase = true) ||
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
+                    updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
                     selectedLiveLayerId = null
                     removeBroadcastPreviewView(sendDetach = false)
                     canvasTitle.text = "VISTA PREVIA · RTSP por USB"
@@ -584,11 +587,11 @@ class SceneEditorActivity : Activity() {
         canvas.post { updateCanvasAspect() }
     }
 
-    private fun updateCanvasAspect() {
+    private fun updateCanvasAspect(profile: SceneCanvasProfile = SceneCanvasProfile.LANDSCAPE_16_9) {
         val width = canvas.width
         if (width <= 0) return
         val params = canvas.layoutParams
-        val desiredHeight = (width * 9f / 16f).roundToInt()
+        val desiredHeight = (width * profile.height.toFloat() / profile.width.toFloat()).roundToInt()
         if (params.height != desiredHeight) {
             params.height = desiredHeight
             canvas.layoutParams = params
@@ -901,6 +904,7 @@ class SceneEditorActivity : Activity() {
         // Always send JSON, including one destination, so its selected aspect ratio is preserved.
         val destinationsJson = destinationItems.toString()
         pendingBroadcastStart = PendingBroadcastStart(endpoint, config.toString(), destinationsJson)
+        updateCanvasAspect(primaryProfile)
         startBroadcastButton.isEnabled = false
         stopBroadcastButton.isEnabled = true
         refreshButton.isEnabled = false
@@ -1072,7 +1076,15 @@ class SceneEditorActivity : Activity() {
         }
     }
 
-    private fun showComposedOutputPreview() {
+    private fun showComposedOutputPreview(profileId: String?) {
+        val state = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
+        val selectedProfile = runCatching {
+            SceneCanvasProfile.fromId(
+                profileId ?: state.getString(SceneBroadcastService.PREF_PREVIEW_PROFILE, null)
+                    ?: SceneCanvasProfile.LANDSCAPE_16_9.id
+            )
+        }.getOrDefault(SceneCanvasProfile.LANDSCAPE_16_9)
+        updateCanvasAspect(selectedProfile)
         val preview = broadcastPreviewView ?: return
         preview.alpha = 1f
         val previewParams = preview.layoutParams as? FrameLayout.LayoutParams
@@ -2388,6 +2400,11 @@ class SceneEditorActivity : Activity() {
         broadcastActive = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
             .getBoolean("active", false)
         if (broadcastActive) {
+            val storedProfile = getSharedPreferences("scene-broadcast", MODE_PRIVATE)
+                .getString(SceneBroadcastService.PREF_PREVIEW_PROFILE, SceneCanvasProfile.LANDSCAPE_16_9.id)
+            val profile = runCatching { SceneCanvasProfile.fromId(storedProfile.orEmpty()) }
+                .getOrDefault(SceneCanvasProfile.LANDSCAPE_16_9)
+            canvas.post { updateCanvasAspect(profile) }
             ensureBroadcastPreviewView()
             broadcastPreviewSurface?.let { surface ->
                 val preview = broadcastPreviewView
