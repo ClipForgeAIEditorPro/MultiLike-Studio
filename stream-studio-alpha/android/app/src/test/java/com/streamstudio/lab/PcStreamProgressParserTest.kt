@@ -19,7 +19,8 @@ class PcStreamProgressParserTest {
               "speed": 0.98,
               "dropFrames": 2,
               "dupFrames": 1,
-              "ageSeconds": 4
+              "ageSeconds": 4,
+              "readbackDrops": 3
             }
             """.trimIndent()
         )
@@ -35,6 +36,7 @@ class PcStreamProgressParserTest {
         assertEquals(2L, progress?.dropFrames)
         assertEquals(1L, progress?.dupFrames)
         assertEquals(4, progress?.ageSeconds)
+        assertEquals(3L, progress?.readbackDrops)
     }
 
     @Test

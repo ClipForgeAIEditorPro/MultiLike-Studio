@@ -11,7 +11,8 @@ internal data class PcStreamProgress(
     val speed: Double?,
     val dropFrames: Long?,
     val dupFrames: Long?,
-    val ageSeconds: Int?
+    val ageSeconds: Int?,
+    val readbackDrops: Long? = null
 )
 
 internal object PcStreamProgressParser {
@@ -37,11 +38,12 @@ internal object PcStreamProgressParser {
             speed = nullableDouble("speed"),
             dropFrames = nullableLong("dropFrames"),
             dupFrames = nullableLong("dupFrames"),
-            ageSeconds = nullableLong("ageSeconds")?.toInt()
+            ageSeconds = nullableLong("ageSeconds")?.toInt(),
+            readbackDrops = nullableLong("readbackDrops")
         )
         return progress.takeIf {
             it.frame != null || it.fps != null || it.captureFps != null ||
-                it.bitrateKbps != null || it.speed != null
+                it.readbackDrops != null || it.bitrateKbps != null || it.speed != null
         }
     }
 }

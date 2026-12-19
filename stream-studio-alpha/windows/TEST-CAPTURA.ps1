@@ -57,5 +57,17 @@ if (-not $wgcPipeline.Contains('--probe --hwnd')) {
 if (-not $wgcPipeline.Contains('--capture --hwnd')) {
     throw 'WGC must start the native capture helper for the selected HWND.'
 }
+$wgcSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wgc-capture\main.cpp') -Raw
+foreach ($required in @(
+    'D3D11_QUERY_EVENT',
+    'D3D11_MAP_FLAG_DO_NOT_WAIT',
+    'readback_drops=',
+    'readbackSlots',
+    'std::find_if'
+)) {
+    if (-not $wgcSource.Contains($required)) {
+        throw "WGC asynchronous readback is missing required implementation: $required"
+    }
+}
 
-Write-Host 'Capture command module import, GDI legacy and WGC pipeline tests passed.'
+Write-Host 'Capture command module import, WGC asynchronous readback and pipeline tests passed.'

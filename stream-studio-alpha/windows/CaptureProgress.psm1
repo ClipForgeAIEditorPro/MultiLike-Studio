@@ -65,6 +65,7 @@ function ConvertFrom-MultiLikeFfmpegProgress {
         fps = if ($values.ContainsKey('fps')) { ConvertTo-MultiLikeProgressDouble $values['fps'] } else { $null }
         captureFps = if ($values.ContainsKey('captured_fps')) { ConvertTo-MultiLikeProgressDouble $values['captured_fps'] } else { $null }
         captureFpsAgeSeconds = if ($values.ContainsKey('captured_fps')) { $CaptureAgeSeconds } else { $null }
+        readbackDrops = if ($values.ContainsKey('readback_drops')) { ConvertTo-MultiLikeProgressLong $values['readback_drops'] } else { $null }
         bitrateKbps = if ($values.ContainsKey('bitrate')) { ConvertTo-MultiLikeProgressBitrateKbps $values['bitrate'] } else { $null }
         speed = if ($values.ContainsKey('speed')) { ConvertTo-MultiLikeProgressDouble $values['speed'] } else { $null }
         dropFrames = if ($values.ContainsKey('drop_frames')) { ConvertTo-MultiLikeProgressLong $values['drop_frames'] } else { $null }

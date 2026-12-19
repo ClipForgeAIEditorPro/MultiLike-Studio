@@ -262,8 +262,8 @@ function Get-SourceProgress([object]$Entry) {
             $diagnosticTail = @(Get-Content -LiteralPath $diagnosticsPath -Tail 40 -ErrorAction Stop)
             $captureLines = @(
                 $diagnosticTail |
-                    Where-Object { $_ -match '^\s*captured_fps=' } |
-                    Select-Object -Last 1
+                    Where-Object { $_ -match '^\s*(captured_fps|readback_drops)=' } |
+                    Select-Object -Last 2
             )
         }
         $progressParameters = @{

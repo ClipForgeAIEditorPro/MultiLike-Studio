@@ -12,6 +12,8 @@
 
 #include "direct3d11.interop.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -45,6 +47,14 @@ namespace {
         int height = 0;
     };
 
+    struct ReadbackSlot {
+        com_ptr<ID3D11Texture2D> texture;
+        com_ptr<ID3D11Query> completion;
+        bool pending = false;
+        uint64_t sequence = 0;
+    };
+
+    constexpr size_t kReadbackSlotCount = 3;
     HANDLE g_stopEvent = nullptr;
 
     BOOL WINAPI ConsoleControlHandler(DWORD controlType) {
@@ -231,8 +241,19 @@ namespace {
         stagingDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         stagingDesc.MiscFlags = 0;
 
-        com_ptr<ID3D11Texture2D> stagingTexture;
-        check_hresult(d3dDevice->CreateTexture2D(&stagingDesc, nullptr, stagingTexture.put()));
+        // Several staging slots let the GPU finish copies without blocking the
+        // Windows Graphics Capture callback on a synchronous CPU Map.
+        std::array<ReadbackSlot, kReadbackSlotCount> readbackSlots{};
+        D3D11_QUERY_DESC completionQueryDesc{};
+        completionQueryDesc.Query = D3D11_QUERY_EVENT;
+        for (auto& slot : readbackSlots) {
+            check_hresult(d3dDevice->CreateTexture2D(
+                &stagingDesc, nullptr, slot.texture.put()
+            ));
+            check_hresult(d3dDevice->CreateQuery(
+                &completionQueryDesc, slot.completion.put()
+            ));
+        }
 
         auto framePool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             winRtDevice,
@@ -248,11 +269,14 @@ namespace {
             static_cast<size_t>(options.height) * 4U;
         std::vector<uint8_t> latestFrame(frameBytes, 0);
         std::vector<uint8_t> outputFrame(frameBytes, 0);
+        std::mutex d3dContextMutex;
         std::mutex frameMutex;
         bool hasFrame = false;
         bool hasNewFrame = false;
+        uint64_t nextFrameSequence = 1;
         std::atomic<int> captureError{ 0 };
         std::atomic<uint64_t> capturedFrameCount{ 0 };
+        std::atomic<uint64_t> readbackQueueDrops{ 0 };
 
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (!g_stopEvent) {
@@ -298,33 +322,25 @@ namespace {
                         return;
                     }
 
-                    context->CopyResource(stagingTexture.get(), source.get());
-                    D3D11_MAPPED_SUBRESOURCE mapped{};
-                    check_hresult(context->Map(
-                        stagingTexture.get(),
-                        0,
-                        D3D11_MAP_READ,
-                        0,
-                        &mapped
-                    ));
-
                     {
-                        std::lock_guard<std::mutex> lock(frameMutex);
-                        auto* sourceBytes = static_cast<const uint8_t*>(mapped.pData);
-                        const size_t rowBytes = static_cast<size_t>(options.width) * 4U;
-                        for (int row = 0; row < options.height; ++row) {
-                            std::memcpy(
-                                latestFrame.data() + static_cast<size_t>(row) * rowBytes,
-                                sourceBytes + static_cast<size_t>(row) * mapped.RowPitch,
-                                rowBytes
-                            );
+                        std::lock_guard<std::mutex> contextLock(d3dContextMutex);
+                        const auto freeSlot = std::find_if(
+                            readbackSlots.begin(),
+                            readbackSlots.end(),
+                            [](const ReadbackSlot& slot) { return !slot.pending; }
+                        );
+                        if (freeSlot == readbackSlots.end()) {
+                            // The output side is behind. Drop this input frame
+                            // rather than blocking the WGC callback or growing a queue.
+                            readbackQueueDrops.fetch_add(1, std::memory_order_relaxed);
+                            return;
                         }
-                        hasFrame = true;
-                        hasNewFrame = true;
-                    }
 
-                    context->Unmap(stagingTexture.get(), 0);
-                    capturedFrameCount.fetch_add(1, std::memory_order_relaxed);
+                        context->CopyResource(freeSlot->texture.get(), source.get());
+                        context->End(freeSlot->completion.get());
+                        freeSlot->sequence = nextFrameSequence++;
+                        freeSlot->pending = true;
+                    }
                 }
                 catch (const hresult_error& error) {
                     std::wcerr << L"WGC frame error: " << error.message().c_str() << L"\n";
@@ -359,7 +375,71 @@ namespace {
             auto nextFrame = std::chrono::steady_clock::now();
             auto lastCaptureReport = nextFrame;
             uint64_t lastCaptureCount = 0;
+            uint64_t lastReadbackDropCount = 0;
+            uint64_t lastPublishedSequence = 0;
             while (WaitForSingleObject(g_stopEvent, 0) == WAIT_TIMEOUT) {
+                // Poll completion events without waiting for the GPU. Only map a
+                // staging texture after its copy has completed; DO_NOT_WAIT keeps
+                // the CPU side from stalling if the driver has not made it visible.
+                {
+                    std::lock_guard<std::mutex> contextLock(d3dContextMutex);
+                    for (auto& slot : readbackSlots) {
+                        if (!slot.pending) continue;
+
+                        BOOL completed = FALSE;
+                        const HRESULT queryResult = context->GetData(
+                            slot.completion.get(),
+                            &completed,
+                            sizeof(completed),
+                            0
+                        );
+                        if (FAILED(queryResult)) {
+                            captureError.store(29);
+                            SetEvent(g_stopEvent);
+                            break;
+                        }
+                        if (queryResult != S_OK || !completed) continue;
+
+                        D3D11_MAPPED_SUBRESOURCE mapped{};
+                        const HRESULT mapResult = context->Map(
+                            slot.texture.get(),
+                            0,
+                            D3D11_MAP_READ,
+                            D3D11_MAP_FLAG_DO_NOT_WAIT,
+                            &mapped
+                        );
+                        if (mapResult == DXGI_ERROR_WAS_STILL_DRAWING) continue;
+                        if (FAILED(mapResult)) {
+                            captureError.store(30);
+                            SetEvent(g_stopEvent);
+                            break;
+                        }
+
+                        if (slot.sequence > lastPublishedSequence) {
+                            {
+                                std::lock_guard<std::mutex> frameLock(frameMutex);
+                                auto* sourceBytes = static_cast<const uint8_t*>(mapped.pData);
+                                const size_t rowBytes = static_cast<size_t>(options.width) * 4U;
+                                for (int row = 0; row < options.height; ++row) {
+                                    std::memcpy(
+                                        latestFrame.data() + static_cast<size_t>(row) * rowBytes,
+                                        sourceBytes + static_cast<size_t>(row) * mapped.RowPitch,
+                                        rowBytes
+                                    );
+                                }
+                                hasFrame = true;
+                                hasNewFrame = true;
+                            }
+                            lastPublishedSequence = slot.sequence;
+                            capturedFrameCount.fetch_add(1, std::memory_order_relaxed);
+                        }
+
+                        context->Unmap(slot.texture.get(), 0);
+                        slot.pending = false;
+                    }
+                }
+                if (captureError.load(std::memory_order_relaxed) != 0) break;
+
                 bool ready = false;
                 {
                     std::lock_guard<std::mutex> lock(frameMutex);
@@ -391,10 +471,15 @@ namespace {
                         capturedFrameCount.load(std::memory_order_relaxed);
                     const double capturedFps =
                         static_cast<double>(currentCaptureCount - lastCaptureCount) / reportElapsed;
+                    const uint64_t currentReadbackDrops =
+                        readbackQueueDrops.load(std::memory_order_relaxed);
                     std::cerr << "captured_fps=" << std::fixed << std::setprecision(2)
                         << capturedFps << "\n";
+                    std::cerr << "readback_drops="
+                        << (currentReadbackDrops - lastReadbackDropCount) << "\n";
                     std::cerr.flush();
                     lastCaptureCount = currentCaptureCount;
+                    lastReadbackDropCount = currentReadbackDrops;
                     lastCaptureReport = reportNow;
                 }
 

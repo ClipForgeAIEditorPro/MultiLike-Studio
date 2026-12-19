@@ -383,8 +383,13 @@ class PcSourcesActivity : Activity() {
                     append(String.format(java.util.Locale.US, "%.2fx", it))
                 }
                 progress.dropFrames?.let {
-                    append(" · descartes ")
+                    append(" · descartes FFmpeg ")
                     append(it)
+                }
+                progress.readbackDrops?.takeIf { it > 0 }?.let {
+                    append(" · búfer WGC descartó ")
+                    append(it)
+                    append(" fotogramas/2 s")
                 }
                 when {
                     belowRealtime -> append(" · codificación por debajo del tiempo real")
@@ -394,7 +399,7 @@ class PcSourcesActivity : Activity() {
             }
         }
         val warning = stale || captureStale || belowFpsTarget ||
-            belowCaptureFpsTarget || belowRealtime
+            belowCaptureFpsTarget || belowRealtime || (progress?.readbackDrops ?: 0L) > 0L
         view.text = progressText
         view.setTextColor(
             if (warning) Color.rgb(245, 186, 80) else Color.rgb(145, 154, 170)
