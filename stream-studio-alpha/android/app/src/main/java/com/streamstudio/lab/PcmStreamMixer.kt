@@ -132,7 +132,7 @@ internal class PcmStreamMixer(
 }
 
 internal class PcmMixAudioSource(
-    private val mixer: PcmStreamMixer = PcmStreamMixer(),
+    internal val mixer: PcmStreamMixer = PcmStreamMixer(),
     private val chunkDurationMs: Int = 10
 ) : AudioSource() {
     @Volatile private var running = false
