@@ -53,9 +53,8 @@ try {
         'Stop-SourceWorkerProcess -Process $process',
         '$Process.Dispose()',
         '$Process.WaitForExit(4000)',
-        "'stalled'",
-        "'starting'",
-        'startupAgeSeconds -le 8',
+        'Get-MultiLikeSourceState',
+        'startupAgeSeconds',
         '(Get-Date).AddSeconds(15)',
         'La fuente no entregó fotogramas o audio en 15 segundos.'
     )) {
