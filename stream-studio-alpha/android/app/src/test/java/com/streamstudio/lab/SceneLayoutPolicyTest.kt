@@ -31,6 +31,17 @@ class SceneLayoutPolicyTest {
     }
 
     @Test
+    fun clampUsesSixteenByNineHeightForPictureInPicture() {
+        val value = SceneLayoutPolicy.clamp(
+            SceneLayerLayout(x = 0.6f, y = 0.95f, width = 0.4f, z = 1)
+        )
+
+        assertEquals(0.4f, value.width, 0.0001f)
+        assertEquals(0.775f, value.y, 0.0001f)
+        assertTrue(value.y + value.width * 9f / 16f <= 1.0001f)
+    }
+
+    @Test
     fun tinyLayerIsClampedToMinimumWidth() {
         val value = SceneLayoutPolicy.clamp(
             SceneLayerLayout(x = 0.9f, y = 0.9f, width = 0.01f, z = 3)
@@ -38,6 +49,6 @@ class SceneLayoutPolicyTest {
 
         assertEquals(0.18f, value.width, 0.0001f)
         assertTrue(value.x <= 0.82f)
-        assertTrue(value.y <= 0.82f)
+        assertTrue(value.y + 0.18f * 9f / 16f <= 1.0001f)
     }
 }
