@@ -318,15 +318,7 @@ function Get-ActiveStreams {
         }
         # Keep a live but silent worker controllable: "starting" is temporary,
         # while "stalled" means its process survived but media progress went stale.
-        $state = if ($entry.Process.HasExited) {
-            'failed'
-        } elseif ($hasFreshOutput) {
-            'active'
-        } elseif ($startupAgeSeconds -le 8) {
-            'starting'
-        } else {
-            'stalled'
-        }
+        $state = Get-MultiLikeSourceState -ProcessExited $entry.Process.HasExited -HasFreshOutput ([bool]$hasFreshOutput) -StartupAgeSeconds ([int][math]::Floor($startupAgeSeconds))
         $exitCode = $null
         if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
         $items.Add([ordered]@{
