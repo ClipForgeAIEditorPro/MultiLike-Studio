@@ -8,18 +8,14 @@ param(
     [switch]$UseQsvVpp
 )
 $ErrorActionPreference = 'Stop'
-# WGC imports the builder in its own module scope. Load WGC first, then
-# import the builder again into this script scope for the standard GDI path.
+# Load WGC (which has its own private builder import), then explicitly import
+# the builder into the global session scope. Resolve the exported function from
+# the returned module object instead of relying on Get-Command scope discovery.
 Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
-Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Force -ErrorAction Stop
-
-# Verify the exported function by its command name and owning module.
-# Get-Command does not consistently resolve the Module\Function-qualified form
-# used for invocation, so checking that qualified string can reject a valid import.
-$builderCommand = Get-Command -Name 'New-MultiLikeCaptureArguments' -ErrorAction SilentlyContinue
+$builderModule = Import-Module (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1') -Global -Force -PassThru -ErrorAction Stop
+$builderCommand = $builderModule.ExportedCommands['New-MultiLikeCaptureArguments']
 if (-not $builderCommand) {
-    $loadedModules = @(Get-Module | ForEach-Object { $_.Name }) -join ', '
-    throw ("No se pudo resolver New-MultiLikeCaptureArguments después de importar CaptureCommandBuilder.psm1. Módulos cargados: " + $loadedModules + ". Comprueba el archivo CaptureCommandBuilder.psm1.")
+    throw ("CaptureCommandBuilder.psm1 se importó, pero no exportó New-MultiLikeCaptureArguments. Ruta: " + (Join-Path $PSScriptRoot 'CaptureCommandBuilder.psm1'))
 }
 
 function Find-LocalTool([string]$Name) {
