@@ -1,4 +1,5 @@
 # PowerShell 5.1 integration test: import and invoke the exact capture builder.
+# Keep this test aligned with the production module-scope resolution path.
 $ErrorActionPreference = 'Stop'
 # Reproduce the exact import order and global-scope resolution of the app.
 Import-Module (Join-Path $PSScriptRoot 'CaptureWgcPipeline.psm1') -Force -ErrorAction Stop
