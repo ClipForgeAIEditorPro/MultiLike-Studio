@@ -89,9 +89,84 @@ try {
     }
 
     $config = Join-Path $PSScriptRoot 'mediamtx.yml'
-    $server = Start-Process -FilePath $mtx -ArgumentList ('"' + $config + '"') -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $logs 'server.log') -RedirectStandardError (Join-Path $logs 'server-error.log')
+    if (-not (Test-Path -LiteralPath $config)) {
+        throw "No se encontró la configuración de MediaMTX: $config"
+    }
+
+    # Fail early with the exact owner of a conflicting RTSP/RTMP listener.
+    $mtxPorts = @(8554, 1935)
+    $portConflicts = @(
+        foreach ($port in $mtxPorts) {
+            $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
+            foreach ($listener in $listeners) {
+                $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+                $ownerName = if ($owner) { $owner.ProcessName } else { 'proceso desconocido' }
+                '{0} (PID {1}, {2})' -f $port, $listener.OwningProcess, $ownerName
+            }
+        }
+    )
+    if ($portConflicts.Count -gt 0) {
+        throw ('No se puede iniciar MediaMTX porque estos puertos ya están ocupados: ' +
+            ($portConflicts -join ', ') +
+            '. Cierra la otra instancia o aplicación y vuelve a iniciar MultiLike.')
+    }
+
+    # Validate the exact config before opening listeners. MediaMTX writes most
+    # diagnostics to stdout, therefore both streams are captured separately.
+    $validationLog = Join-Path $logs 'server-validate.log'
+    $validationErrorLog = Join-Path $logs 'server-validate-error.log'
+    foreach ($logPath in @($validationLog, $validationErrorLog)) {
+        if (Test-Path -LiteralPath $logPath) {
+            Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $validationArgs = '--validate-conf="' + $config + '"'
+    $validation = Start-Process -FilePath $mtx -ArgumentList $validationArgs -PassThru -Wait -WindowStyle Hidden -RedirectStandardOutput $validationLog -RedirectStandardError $validationErrorLog
+    if ($validation.ExitCode -ne 0) {
+        $validationDetails = @()
+        foreach ($logPath in @($validationLog, $validationErrorLog)) {
+            if (Test-Path -LiteralPath $logPath) {
+                $lines = @(Get-Content -LiteralPath $logPath -Tail 30 -ErrorAction SilentlyContinue)
+                if ($lines.Count -gt 0) {
+                    $validationDetails += ('--- ' + [IO.Path]::GetFileName($logPath) + ' ---')
+                    $validationDetails += $lines
+                }
+            }
+        }
+        if ($validationDetails.Count -eq 0) {
+            $validationDetails = @('MediaMTX no devolvió detalles adicionales.')
+        }
+        throw ("La configuración de MediaMTX no es válida (código " + $validation.ExitCode + ")." +
+            [Environment]::NewLine + ($validationDetails -join [Environment]::NewLine))
+    }
+
+    $serverLog = Join-Path $logs 'server.log'
+    $serverErrorLog = Join-Path $logs 'server-error.log'
+    foreach ($logPath in @($serverLog, $serverErrorLog)) {
+        if (Test-Path -LiteralPath $logPath) {
+            Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $server = Start-Process -FilePath $mtx -ArgumentList ('"' + $config + '"') -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErrorLog
     Start-Sleep -Seconds 2
-    if ($server.HasExited) { throw 'MediaMTX no pudo arrancar. Consulta windows\logs\server-error.log.' }
+    if ($server.HasExited) {
+        $startupDetails = @()
+        foreach ($logPath in @($serverLog, $serverErrorLog)) {
+            if (Test-Path -LiteralPath $logPath) {
+                $lines = @(Get-Content -LiteralPath $logPath -Tail 40 -ErrorAction SilentlyContinue)
+                if ($lines.Count -gt 0) {
+                    $startupDetails += ('--- ' + [IO.Path]::GetFileName($logPath) + ' ---')
+                    $startupDetails += $lines
+                }
+            }
+        }
+        if ($startupDetails.Count -eq 0) {
+            $startupDetails = @('MediaMTX terminó sin escribir detalles en sus registros.')
+        }
+        throw ("MediaMTX no pudo arrancar (código " + $server.ExitCode + ")." +
+            [Environment]::NewLine + ($startupDetails -join [Environment]::NewLine) +
+            [Environment]::NewLine + "Registros: $serverLog y $serverErrorLog")
+    }
 
     Write-Host 'Servidor local listo.'
     if ($WindowCaptureBackend -eq 'wgc') {
