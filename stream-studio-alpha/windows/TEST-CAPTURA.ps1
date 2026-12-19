@@ -69,5 +69,15 @@ foreach ($required in @(
         throw "WGC asynchronous readback is missing required implementation: $required"
     }
 }
+Import-Module (Join-Path $PSScriptRoot 'CaptureProgress.psm1') -Force -ErrorAction Stop
+$readbackProgress = ConvertFrom-MultiLikeFfmpegProgress -Lines @(
+    'frame=60',
+    'captured_fps=29.5',
+    'readback_drops=2',
+    'progress=continue'
+) -AgeSeconds 1 -CaptureAgeSeconds 1
+if ($readbackProgress.readbackDrops -ne 2) {
+    throw 'The WGC readback-drop diagnostic is not reaching the source progress model.'
+}
 
-Write-Host 'Capture command module import, WGC asynchronous readback and pipeline tests passed.'
+Write-Host 'Capture command module, asynchronous WGC readback and diagnostics tests passed.'

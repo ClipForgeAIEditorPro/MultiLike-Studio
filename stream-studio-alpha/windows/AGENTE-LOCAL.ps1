@@ -118,11 +118,21 @@ function Stop-SourceWorkerProcess([System.Diagnostics.Process]$Process) {
         if (-not $Process.HasExited) {
             $taskkill = Join-Path $env:SystemRoot 'System32\taskkill.exe'
             & $taskkill /PID $Process.Id /T /F | Out-Null
-            $Process.WaitForExit(4000)
+            $exited = $Process.WaitForExit(4000)
+            if (-not $exited) {
+                # Fall back to terminating the worker parent if taskkill could
+                # not confirm that the complete process tree stopped.
+                try { $Process.Kill() } catch { }
+                try { $Process.WaitForExit(2000) | Out-Null } catch { }
+            }
         }
     }
     catch {
         # Cleanup is best effort; the RTSP server remains loopback-only.
+    }
+    finally {
+        # Every removed worker releases its native process handle.
+        try { $Process.Dispose() } catch { }
     }
 }
 
@@ -138,6 +148,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
             return @{ Status = 409; Reason = 'Conflict'; Body = @{ ok = $false; error = 'source_already_running'; sourceId = $SourceId } }
         }
         $activeStreams.Remove($SourceId)
+        try { $current.Process.Dispose() } catch { }
     }
 
     $catalog = Get-SourceCatalog
@@ -169,6 +180,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
     )
     if ($useQsvVpp) { $arguments += ' -UseQsvVpp' }
 
+    $process = $null
     try {
         $process = Start-Process -FilePath $powershell -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 
@@ -193,6 +205,7 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
         if ($process.HasExited) {
             $exitCode = $process.ExitCode
             $diagnostic = if (Test-Path -LiteralPath $stderr) { (Get-Content -LiteralPath $stderr -Tail 8 -ErrorAction SilentlyContinue) -join ' ' } else { '' }
+            Stop-SourceWorkerProcess -Process $process
             return @{ Status = 422; Reason = 'Unprocessable Entity'; Body = @{ ok = $false; error = 'La captura terminó antes de generar medios. Revisa ' + [IO.Path]::GetFileName($stderr) + '. ' + $diagnostic; exitCode = $exitCode; log = [IO.Path]::GetFileName($stderr) } }
         }
         if (-not $ready) {
@@ -220,6 +233,9 @@ function Start-SourceProcess([string]$SourceId, [string]$CaptureProfile = 'balan
         return @{ Status = 202; Reason = 'Accepted'; Body = @{ ok = $true; sourceId = $SourceId; state = 'starting'; streamUrl = $activeStreams[$SourceId].StreamUrl; captureProfile = $activeStreams[$SourceId].CaptureProfile } }
     }
     catch {
+        if ($process) {
+            Stop-SourceWorkerProcess -Process $process
+        }
         return @{ Status = 500; Reason = 'Internal Server Error'; Body = @{ ok = $false; error = 'capture_start_failed' } }
     }
 }

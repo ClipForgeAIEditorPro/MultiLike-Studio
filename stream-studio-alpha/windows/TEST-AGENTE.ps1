@@ -32,6 +32,18 @@ try {
     if ($health.windowCaptureBackend -ne 'wgc') {
         throw 'The local agent must use WGC as the default game/window capture backend.'
     }
+
+    $agentSource = Get-Content -LiteralPath $agentScript -Raw
+    foreach ($requiredText in @(
+        'if ($process) {',
+        'Stop-SourceWorkerProcess -Process $process',
+        '$Process.Dispose()',
+        '$Process.WaitForExit(4000)'
+    )) {
+        if (-not $agentSource.Contains($requiredText)) {
+            throw "The local agent is missing worker lifecycle protection: $requiredText"
+        }
+    }
     if (-not $health.videoEncoder -or $health.videoEncoder.name -ne 'h264_qsv') {
         throw 'The health endpoint must report the exact video encoder used by source publishers.'
     }
