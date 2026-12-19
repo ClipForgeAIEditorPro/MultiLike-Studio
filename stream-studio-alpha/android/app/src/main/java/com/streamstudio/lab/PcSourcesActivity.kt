@@ -5,8 +5,11 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.AdapterView
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Spinner
 import android.widget.ScrollView
 import android.widget.TextView
 import java.util.concurrent.Executors
@@ -22,6 +25,7 @@ class PcSourcesActivity : Activity() {
     private var lastSources: List<PcSource> = emptyList()
     private var activeStreams: Map<String, PcActiveStream> = emptyMap()
     private val pendingActions = mutableSetOf<String>()
+    private val selectedCaptureProfiles = mutableMapOf<String, String>()
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
@@ -49,7 +53,7 @@ class PcSourcesActivity : Activity() {
         root.addView(label("FUENTES DE TU LAPTOP", 13f, Color.rgb(72, 207, 231)))
         root.addView(label("Control desde el celular", 25f))
         root.addView(label(
-            "El juego, la webcam y el audio permanecen en la laptop. Desde aquí puedes activar cada flujo por separado.",
+            "La laptop entrega las fuentes; tu celular compone y transmite el directo. Elige qué señales activar y la calidad con la que llegan al teléfono.",
             14f,
             Color.rgb(170, 177, 190)
         ).apply {
@@ -148,7 +152,11 @@ class PcSourcesActivity : Activity() {
         }
     }
 
-    private fun performSourceAction(source: PcSource, currentlyActive: Boolean) {
+    private fun performSourceAction(
+        source: PcSource,
+        currentlyActive: Boolean,
+        captureProfile: String = PcCaptureProfile.DEFAULT_ID
+    ) {
         if (!pendingActions.add(source.id)) return
         status.text = if (currentlyActive) {
             "Deteniendo " + source.displayName + "…"
@@ -162,7 +170,7 @@ class PcSourcesActivity : Activity() {
                 if (currentlyActive) {
                     PcAgentClient.stopSource(source.id)
                 } else {
-                    PcAgentClient.startSource(source.id)
+                    PcAgentClient.startSource(source.id, captureProfile)
                 }
                 val streams = PcAgentClient.fetchStreams()
                 runOnUiThread {
@@ -237,8 +245,10 @@ class PcSourcesActivity : Activity() {
                     Color.rgb(155, 165, 182)
                 ).apply { setPadding(0, dp(4), 0, 0) })
 
+                val activeProfileLabel = PcCaptureProfile.find(stream?.captureProfile.orEmpty())?.label
                 val stateText = when {
                     pending -> "CAMBIANDO ESTADO…"
+                    running && source.mediaType == "video" -> "CAPTURA ACTIVA · " + (activeProfileLabel ?: "PERFIL EQUILIBRADO")
                     running -> "CAPTURA ACTIVA"
                     stream?.state == "failed" -> "CAPTURA FINALIZADA · código " + (stream.exitCode ?: "—")
                     else -> "DETENIDA"
@@ -256,10 +266,52 @@ class PcSourcesActivity : Activity() {
                     ))
                 }
 
+                if (source.mediaType == "video") {
+                    card.addView(label(
+                        "Calidad de la señal hacia el celular",
+                        11f,
+                        Color.rgb(155, 165, 182)
+                    ).apply { setPadding(0, dp(8), 0, dp(2)) })
+
+                    val profiles = PcCaptureProfile.VIDEO_PROFILES
+                    val selectedProfileId = selectedCaptureProfiles[source.id] ?: PcCaptureProfile.DEFAULT_ID
+                    val selectedIndex = profiles.indexOfFirst { it.id == selectedProfileId }.coerceAtLeast(0)
+                    val adapter = ArrayAdapter(
+                        this,
+                        android.R.layout.simple_spinner_item,
+                        profiles.map { it.label }
+                    ).apply {
+                        setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                    }
+                    val profilePicker = Spinner(this).apply {
+                        this.adapter = adapter
+                        setSelection(selectedIndex)
+                        isEnabled = !pending && !running
+                        onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                            override fun onItemSelected(
+                                parent: AdapterView<*>?,
+                                view: View?,
+                                position: Int,
+                                id: Long
+                            ) {
+                                selectedCaptureProfiles[source.id] = profiles[position].id
+                            }
+
+                            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                        }
+                    }
+                    card.addView(profilePicker, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+                    ))
+                }
+
                 val action = Button(this).apply {
                     text = if (running) "Detener fuente" else "Iniciar fuente"
                     isEnabled = !pending && (source.availability == "detected")
-                    setOnClickListener { performSourceAction(source, running) }
+                    setOnClickListener {
+                        val profileId = selectedCaptureProfiles[source.id] ?: PcCaptureProfile.DEFAULT_ID
+                        performSourceAction(source, running, profileId)
+                    }
                 }
                 card.addView(action, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(44)

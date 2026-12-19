@@ -5,13 +5,33 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+internal data class PcCaptureProfile(
+    val id: String,
+    val label: String,
+    val fps: Int,
+    val height: Int,
+    val videoBitrateKbps: Int
+) {
+    companion object {
+        const val DEFAULT_ID = "balanced"
+        val VIDEO_PROFILES = listOf(
+            PcCaptureProfile("performance", "Rendimiento · 540p30", 30, 540, 1_500),
+            PcCaptureProfile("balanced", "Equilibrado · 720p30", 30, 720, 2_500),
+            PcCaptureProfile("quality", "Calidad · 1080p30", 30, 1_080, 4_500)
+        )
+
+        fun find(id: String): PcCaptureProfile? = VIDEO_PROFILES.firstOrNull { it.id == id }
+    }
+}
+
 internal data class PcActiveStream(
     val sourceId: String,
     val kind: String,
     val displayName: String,
     val state: String,
     val streamUrl: String,
-    val exitCode: Int?
+    val exitCode: Int?,
+    val captureProfile: String
 )
 
 internal data class PcSourceStartResult(
@@ -50,18 +70,30 @@ internal object PcAgentClient {
                         displayName = item.optString("displayName"),
                         state = item.optString("state"),
                         streamUrl = item.optString("streamUrl"),
-                        exitCode = exitCode
+                        exitCode = exitCode,
+                        captureProfile = item.optString(
+                            "captureProfile",
+                            if (item.optString("kind") == "video") PcCaptureProfile.DEFAULT_ID else "audio"
+                        )
                     )
                 )
             }
         }
     }
 
-    fun startSource(sourceId: String): PcSourceStartResult {
+    fun startSource(
+        sourceId: String,
+        captureProfile: String = PcCaptureProfile.DEFAULT_ID
+    ): PcSourceStartResult {
         require(sourceId.matches(Regex("src-[0-9a-f]{20}"))) {
             "Identificador de fuente no válido."
         }
-        val body = JSONObject().put("sourceId", sourceId)
+        require(PcCaptureProfile.find(captureProfile) != null) {
+            "Perfil de captura no válido."
+        }
+        val body = JSONObject()
+            .put("sourceId", sourceId)
+            .put("captureProfile", captureProfile)
         val root = JSONObject(request("POST", "/v1/source/start", body))
         if (!root.optBoolean("ok", false)) {
             throw IOException(root.optString("error", "No se pudo iniciar la fuente."))
