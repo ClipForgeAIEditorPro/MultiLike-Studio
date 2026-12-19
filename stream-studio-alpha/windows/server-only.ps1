@@ -33,6 +33,8 @@ foreach ($port in $ports) {
 }
 
 $server = $null
+$serverOwned = $false
+$serverReused = $false
 $agent = $null
 try {
     $agentScript = Join-Path $PSScriptRoot 'AGENTE-LOCAL.ps1'
@@ -93,26 +95,7 @@ try {
         throw "No se encontró la configuración de MediaMTX: $config"
     }
 
-    # Fail early with the exact owner of a conflicting RTSP/RTMP listener.
-    $mtxPorts = @(8554, 1935)
-    $portConflicts = @(
-        foreach ($port in $mtxPorts) {
-            $listeners = @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)
-            foreach ($listener in $listeners) {
-                $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
-                $ownerName = if ($owner) { $owner.ProcessName } else { 'proceso desconocido' }
-                '{0} (PID {1}, {2})' -f $port, $listener.OwningProcess, $ownerName
-            }
-        }
-    )
-    if ($portConflicts.Count -gt 0) {
-        throw ('No se puede iniciar MediaMTX porque estos puertos ya están ocupados: ' +
-            ($portConflicts -join ', ') +
-            '. Cierra la otra instancia o aplicación y vuelve a iniciar MultiLike.')
-    }
-
-    # Validate the exact config before opening listeners. MediaMTX writes most
-    # diagnostics to stdout, therefore both streams are captured separately.
+    # Validate the current configuration before reusing or starting the local server.
     $validationLog = Join-Path $logs 'server-validate.log'
     $validationErrorLog = Join-Path $logs 'server-validate-error.log'
     foreach ($logPath in @($validationLog, $validationErrorLog)) {
@@ -140,32 +123,95 @@ try {
             [Environment]::NewLine + ($validationDetails -join [Environment]::NewLine))
     }
 
-    $serverLog = Join-Path $logs 'server.log'
-    $serverErrorLog = Join-Path $logs 'server-error.log'
-    foreach ($logPath in @($serverLog, $serverErrorLog)) {
-        if (Test-Path -LiteralPath $logPath) {
-            Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
-        }
-    }
-    $server = Start-Process -FilePath $mtx -ArgumentList ('"' + $config + '"') -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErrorLog
-    Start-Sleep -Seconds 2
-    if ($server.HasExited) {
-        $startupDetails = @()
-        foreach ($logPath in @($serverLog, $serverErrorLog)) {
-            if (Test-Path -LiteralPath $logPath) {
-                $lines = @(Get-Content -LiteralPath $logPath -Tail 40 -ErrorAction SilentlyContinue)
-                if ($lines.Count -gt 0) {
-                    $startupDetails += ('--- ' + [IO.Path]::GetFileName($logPath) + ' ---')
-                    $startupDetails += $lines
+    # Reuse an existing MediaMTX only when both listeners belong to the exact
+    # executable and configuration used by this installation. Never kill an
+    # unrelated process just because it occupies one of these ports.
+    $rtspListeners = @(Get-NetTCPConnection -LocalPort 8554 -State Listen -ErrorAction SilentlyContinue)
+    $rtmpListeners = @(Get-NetTCPConnection -LocalPort 1935 -State Listen -ErrorAction SilentlyContinue)
+    $allMtxListeners = @($rtspListeners) + @($rtmpListeners)
+    if ($allMtxListeners.Count -gt 0) {
+        $rtspOwners = @($rtspListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
+        $rtmpOwners = @($rtmpListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
+        $sharedOwners = @($rtspOwners | Where-Object { $rtmpOwners -contains $_ })
+        $reused = $false
+
+        if ($rtspListeners.Count -gt 0 -and $rtmpListeners.Count -gt 0 -and
+            $sharedOwners.Count -eq 1 -and $allMtxListeners.Count -eq @($allMtxListeners | Where-Object { $_.OwningProcess -eq $sharedOwners[0] }).Count) {
+            $candidatePid = [int]$sharedOwners[0]
+            $candidateInfo = $null
+            try {
+                $candidateInfo = Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = " + $candidatePid) -ErrorAction Stop
+            }
+            catch {
+                $candidateInfo = $null
+            }
+
+            $expectedExecutable = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $mtx).Path)
+            $expectedConfig = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $config).Path)
+            $actualExecutable = ''
+            if ($candidateInfo -and $candidateInfo.ExecutablePath) {
+                $actualExecutable = [IO.Path]::GetFullPath([string]$candidateInfo.ExecutablePath)
+            }
+            $sameExecutable = ($actualExecutable -and
+                [string]::Equals($actualExecutable, $expectedExecutable, [StringComparison]::OrdinalIgnoreCase))
+            $sameConfig = ($candidateInfo -and $candidateInfo.CommandLine -and
+                ([string]$candidateInfo.CommandLine).IndexOf($expectedConfig, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+            $loopbackOnly = @($allMtxListeners | Where-Object { $_.LocalAddress -ne '127.0.0.1' }).Count -eq 0
+
+            if ($sameExecutable -and $sameConfig -and $loopbackOnly) {
+                $server = Get-Process -Id $candidatePid -ErrorAction SilentlyContinue
+                if (-not $server) {
+                    throw "MediaMTX aparece en los puertos esperados, pero no se pudo consultar el proceso PID $candidatePid."
                 }
+                $serverReused = $true
+                $reused = $true
+                Write-Host ("MediaMTX existente detectado y validado (PID " + $candidatePid + "); se reutilizará.")
             }
         }
-        if ($startupDetails.Count -eq 0) {
-            $startupDetails = @('MediaMTX terminó sin escribir detalles en sus registros.')
+
+        if (-not $reused) {
+            $portConflicts = @(
+                foreach ($listener in $allMtxListeners) {
+                    $owner = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+                    $ownerName = if ($owner) { $owner.ProcessName } else { 'proceso desconocido' }
+                    '{0} (PID {1}, {2}, {3})' -f $listener.LocalPort, $listener.OwningProcess, $ownerName, $listener.LocalAddress
+                }
+            )
+            throw ('Los puertos de MediaMTX ya están ocupados por un proceso que no se puede reutilizar con seguridad: ' +
+                ($portConflicts -join ', ') +
+                '. No se cerró ningún proceso. Cierra la instancia anterior de MultiLike y vuelve a iniciar.')
         }
-        throw ("MediaMTX no pudo arrancar (código " + $server.ExitCode + ")." +
-            [Environment]::NewLine + ($startupDetails -join [Environment]::NewLine) +
-            [Environment]::NewLine + "Registros: $serverLog y $serverErrorLog")
+    }
+
+    if (-not $serverReused) {
+        $serverLog = Join-Path $logs 'server.log'
+        $serverErrorLog = Join-Path $logs 'server-error.log'
+        foreach ($logPath in @($serverLog, $serverErrorLog)) {
+            if (Test-Path -LiteralPath $logPath) {
+                Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $server = Start-Process -FilePath $mtx -ArgumentList ('"' + $config + '"') -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErrorLog
+        $serverOwned = $true
+        Start-Sleep -Seconds 2
+        if ($server.HasExited) {
+            $startupDetails = @()
+            foreach ($logPath in @($serverLog, $serverErrorLog)) {
+                if (Test-Path -LiteralPath $logPath) {
+                    $lines = @(Get-Content -LiteralPath $logPath -Tail 40 -ErrorAction SilentlyContinue)
+                    if ($lines.Count -gt 0) {
+                        $startupDetails += ('--- ' + [IO.Path]::GetFileName($logPath) + ' ---')
+                        $startupDetails += $lines
+                    }
+                }
+            }
+            if ($startupDetails.Count -eq 0) {
+                $startupDetails = @('MediaMTX terminó sin escribir detalles en sus registros.')
+            }
+            throw ("MediaMTX no pudo arrancar (código " + $server.ExitCode + ")." +
+                [Environment]::NewLine + ($startupDetails -join [Environment]::NewLine) +
+                [Environment]::NewLine + "Registros: $serverLog y $serverErrorLog")
+        }
     }
 
     Write-Host 'Servidor local listo.'
@@ -179,7 +225,8 @@ try {
     Write-Host 'RTSP: 127.0.0.1:8554 | RTMP: 127.0.0.1:1935'
     Write-Host 'En Android: RTMP de prueba rtmp://127.0.0.1:1935/live, clave test.'
     Write-Host 'Para comprobar la salida en PC: rtsp://127.0.0.1:8554/live/test'
-    Write-Host 'Mantén esta ventana abierta. Ctrl+C detiene los servicios y los túneles USB.'
+    Write-Host 'Mantén esta ventana abierta. Ctrl+C libera los túneles USB y detiene los servicios iniciados por esta ventana.'
+    if ($serverReused -or -not $agentOwned) { Write-Host 'Las instancias que ya estaban activas se mantienen para poder reutilizarlas.' }
     while (-not $server.HasExited) {
         if ($agent.HasExited) { throw 'El agente local se detuvo. Consulta logs\agent-error.log.' }
         Start-Sleep -Milliseconds 500
@@ -187,7 +234,7 @@ try {
     throw "MediaMTX terminó con código $($server.ExitCode). Consulta los registros."
 }
 finally {
-    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    if ($serverOwned -and $server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
     if ($agentOwned -and $agent -and -not $agent.HasExited) { Stop-Process -Id $agent.Id -Force -ErrorAction SilentlyContinue }
     foreach ($port in $ports) { & $adb reverse --remove "tcp:$port" | Out-Null }
 }

@@ -13,7 +13,12 @@ foreach ($required in @(
     'server-validate-error.log',
     'server.log',
     'server-error.log',
-    '$server.ExitCode'
+    '$server.ExitCode',
+    'MediaMTX existente detectado y validado',
+    'Get-CimInstance -ClassName Win32_Process',
+    '$serverReused = $true',
+    '$serverOwned = $true',
+    'if ($serverOwned -and $server -and -not $server.HasExited)'
 )) {
     if (-not $serverScript.Contains($required)) {
         throw "MediaMTX startup diagnostics are missing: $required"
