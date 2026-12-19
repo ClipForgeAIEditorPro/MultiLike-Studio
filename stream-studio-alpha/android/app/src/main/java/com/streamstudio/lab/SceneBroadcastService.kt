@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -57,6 +58,10 @@ class SceneBroadcastService : Service(), ConnectChecker {
     private val videoPlayers = mutableListOf<ExoPlayer>()
     private val audioReceivers = mutableListOf<LaptopRtspAudioReceiver>()
     private val surfaceFilters = mutableListOf<SceneSurfaceLayer>()
+    private var outputPreviewSurface: Surface? = null
+    private var outputPreviewAttached = false
+    private var previewAttachGeneration = 0
+    private var previewAttachRunnable: Runnable? = null
     private var foreground = false
     private var reconnectAllowed = false
     private var reconnectAttempts = 0
@@ -79,15 +84,29 @@ class SceneBroadcastService : Service(), ConnectChecker {
                 val volume = intent.getFloatExtra(EXTRA_VOLUME, 1f)
                 runCatching { audioSource?.setSourceVolume(kind, volume) }
             }
+            ACTION_ATTACH_PREVIEW -> {
+                val surface = readPreviewSurface(intent)
+                if (surface != null) {
+                    attachOutputPreview(
+                        surface,
+                        intent.getIntExtra(EXTRA_PREVIEW_WIDTH, 0),
+                        intent.getIntExtra(EXTRA_PREVIEW_HEIGHT, 0)
+                    )
+                }
+            }
+            ACTION_DETACH_PREVIEW -> detachOutputPreview()
             ACTION_START -> {
                 val endpoint = intent.getStringExtra(EXTRA_ENDPOINT).orEmpty()
                 val config = intent.getStringExtra(EXTRA_SCENE_CONFIG).orEmpty()
+                val previewSurface = readPreviewSurface(intent)
+                val previewWidth = intent.getIntExtra(EXTRA_PREVIEW_WIDTH, 0)
+                val previewHeight = intent.getIntExtra(EXTRA_PREVIEW_HEIGHT, 0)
                 if (!promoteToForeground()) {
                     stopSelf(startId)
                     return START_NOT_STICKY
                 }
                 try {
-                    startScene(endpoint, config)
+                    startScene(endpoint, config, previewSurface, previewWidth, previewHeight)
                 } catch (_: Exception) {
                     publishStatus("No se pudo preparar la escena. Revisa fuentes y destino.")
                     stopSceneAfterFailure()
@@ -116,7 +135,13 @@ class SceneBroadcastService : Service(), ConnectChecker {
         }
     }
 
-    private fun startScene(endpoint: String, configJson: String) {
+    private fun startScene(
+        endpoint: String,
+        configJson: String,
+        previewSurface: Surface?,
+        previewWidth: Int,
+        previewHeight: Int
+    ) {
         require(endpoint.startsWith("rtmp://") || endpoint.startsWith("rtmps://"))
         require(endpoint.none { it.isWhitespace() } && runCatching { URI(endpoint) }.getOrNull()?.host != null)
         stopPipelineOnly()
@@ -173,6 +198,88 @@ class SceneBroadcastService : Service(), ConnectChecker {
 
         publishStatus("Enviando escena al servidor RTMP…")
         current.startStream(endpoint)
+        if (previewSurface != null) {
+            attachOutputPreview(previewSurface, previewWidth, previewHeight)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPreviewSurface(intent: Intent): Surface? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_PREVIEW_SURFACE, Surface::class.java)
+        } else {
+            intent.getParcelableExtra(EXTRA_PREVIEW_SURFACE)
+        }
+    }
+
+    private fun attachOutputPreview(surface: Surface, width: Int, height: Int) {
+        detachOutputPreview()
+        val current = stream
+        if (current == null || !surface.isValid || width <= 0 || height <= 0) {
+            runCatching { surface.release() }
+            sendPreviewFailure()
+            return
+        }
+
+        outputPreviewSurface = surface
+        val generation = ++previewAttachGeneration
+        val deadline = System.currentTimeMillis() + 5_000L
+        lateinit var retry: Runnable
+        retry = Runnable {
+            if (generation != previewAttachGeneration || stream !== current) return@Runnable
+            if (!surface.isValid) {
+                previewAttachRunnable = null
+                detachOutputPreview()
+                sendPreviewFailure()
+                return@Runnable
+            }
+
+            if (current.getGlInterface().isRunning) {
+                runCatching { current.startPreview(surface, width, height) }
+                    .onSuccess {
+                        outputPreviewAttached = true
+                        previewAttachRunnable = null
+                        sendPreviewReady()
+                    }
+                    .onFailure {
+                        previewAttachRunnable = null
+                        detachOutputPreview()
+                        sendPreviewFailure()
+                    }
+            } else if (System.currentTimeMillis() < deadline) {
+                mainHandler.postDelayed(retry, 25L)
+            } else {
+                previewAttachRunnable = null
+                detachOutputPreview()
+                sendPreviewFailure()
+            }
+        }
+        previewAttachRunnable = retry
+        mainHandler.post(retry)
+    }
+
+    private fun detachOutputPreview() {
+        previewAttachGeneration += 1
+        previewAttachRunnable?.let(mainHandler::removeCallbacks)
+        previewAttachRunnable = null
+        if (outputPreviewAttached) {
+            runCatching { stream?.stopPreview() }
+        }
+        outputPreviewAttached = false
+        outputPreviewSurface?.let { surface -> runCatching { surface.release() } }
+        outputPreviewSurface = null
+    }
+
+    private fun sendPreviewReady() {
+        sendBroadcast(
+            Intent(ACTION_PREVIEW_READY).apply { setPackage(packageName) }
+        )
+    }
+
+    private fun sendPreviewFailure() {
+        sendBroadcast(
+            Intent(ACTION_PREVIEW_FAILED).apply { setPackage(packageName) }
+        )
     }
 
     private fun parseSceneRequest(json: String): SceneRequest {
@@ -300,6 +407,7 @@ class SceneBroadcastService : Service(), ConnectChecker {
     }
 
     private fun stopPipelineOnly() {
+        detachOutputPreview()
         reconnectAllowed = false
         reconnectAttempts = 0
         videoPlayers.forEach { player ->
@@ -479,12 +587,19 @@ class SceneBroadcastService : Service(), ConnectChecker {
         const val ACTION_START = "com.streamstudio.lab.scene.START"
         const val ACTION_STOP = "com.streamstudio.lab.scene.STOP"
         const val ACTION_SET_VOLUME = "com.streamstudio.lab.scene.SET_VOLUME"
+        const val ACTION_ATTACH_PREVIEW = "com.streamstudio.lab.scene.ATTACH_PREVIEW"
+        const val ACTION_DETACH_PREVIEW = "com.streamstudio.lab.scene.DETACH_PREVIEW"
         const val ACTION_STATUS = "com.streamstudio.lab.scene.STATUS"
+        const val ACTION_PREVIEW_READY = "com.streamstudio.lab.scene.PREVIEW_READY"
+        const val ACTION_PREVIEW_FAILED = "com.streamstudio.lab.scene.PREVIEW_FAILED"
         const val EXTRA_STATUS_MESSAGE = "scene.status.message"
         const val EXTRA_ENDPOINT = "scene.rtmp.endpoint"
         const val EXTRA_SCENE_CONFIG = "scene.config.json"
         const val EXTRA_SOURCE_KIND = "scene.audio.kind"
         const val EXTRA_VOLUME = "scene.audio.volume"
+        const val EXTRA_PREVIEW_SURFACE = "scene.preview.surface"
+        const val EXTRA_PREVIEW_WIDTH = "scene.preview.width"
+        const val EXTRA_PREVIEW_HEIGHT = "scene.preview.height"
 
         private const val STATUS_PREFS = "scene-broadcast"
         private const val STATUS_TEXT = "status"
