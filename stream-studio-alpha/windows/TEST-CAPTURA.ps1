@@ -64,6 +64,9 @@ foreach ($required in @(
     'D3D11_QUERY_EVENT',
     'D3D11_MAP_FLAG_DO_NOT_WAIT',
     'D3D11_ASYNC_GETDATA_DONOTFLUSH',
+    'submittedCommandsThisPoll',
+    'const UINT queryFlags',
+    'queryFlags',
     'readback_drops=',
     'readbackSlots',
     'std::find_if',
@@ -85,6 +88,9 @@ foreach ($required in @(
     if (-not $wgcSource.Contains($required)) {
         throw "WGC asynchronous readback is missing required implementation: $required"
     }
+}
+if (-not $wgcSource.Contains('submittedCommandsThisPoll = true;')) {
+    throw 'WGC must submit pending GPU commands before polling event completion.'
 }
 $scaledWgcArguments = @(
     New-MultiLikeWgcCaptureArguments -Source $source -RtspUrl $rtspUrl -InputWidth 1920 -InputHeight 1080 -OutputWidth 1280 -OutputHeight 720 -Fps 30 -Height 720 -VideoBitrateKbps 2500

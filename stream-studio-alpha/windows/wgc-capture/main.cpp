@@ -674,16 +674,25 @@ namespace {
                 // the CPU side from stalling if the driver has not made it visible.
                 {
                     std::lock_guard<std::mutex> contextLock(d3dContextMutex);
+                    bool submittedCommandsThisPoll = false;
                     for (auto& slot : readbackSlots) {
                         if (!slot.pending) continue;
 
                         BOOL completed = FALSE;
+                        // The first pending query in each polling pass is allowed
+                        // to flush queued GPU commands. Subsequent slots avoid
+                        // repeating that cost. Using DONOTFLUSH for every query
+                        // can strand commands in the driver's buffer indefinitely.
+                        const UINT queryFlags = submittedCommandsThisPoll
+                            ? D3D11_ASYNC_GETDATA_DONOTFLUSH
+                            : 0;
                         const HRESULT queryResult = context->GetData(
                             slot.completion.get(),
                             &completed,
                             sizeof(completed),
-                            D3D11_ASYNC_GETDATA_DONOTFLUSH
+                            queryFlags
                         );
+                        submittedCommandsThisPoll = true;
                         if (FAILED(queryResult)) {
                             captureError.store(29);
                             SetEvent(g_stopEvent);
