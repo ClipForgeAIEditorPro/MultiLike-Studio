@@ -98,7 +98,7 @@ function Get-MultiLikeVideoEncoderStatus {
     }
 }
 
-Export-ModuleMember -Function Get-MultiLikeVideoEncoderStatus, Get-MultiLikeQsvVppStatus
+
 
 
 function Get-MultiLikeQsvVppStatus {
@@ -204,3 +204,5 @@ function Get-MultiLikeQsvVppStatus {
         if ($process) { $process.Dispose() }
     }
 }
+
+Export-ModuleMember -Function Get-MultiLikeVideoEncoderStatus, Get-MultiLikeQsvVppStatus
