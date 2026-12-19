@@ -35,6 +35,7 @@ class PcSourceCatalogParserTest {
         assertEquals(true, catalog.ffmpegAvailable)
         assertEquals(true, catalog.systemAudioAvailable)
         assertEquals("gdi", catalog.windowCaptureBackend)
+        assertEquals("not_reported", catalog.videoProcessing.reason)
     }
 
     @Test

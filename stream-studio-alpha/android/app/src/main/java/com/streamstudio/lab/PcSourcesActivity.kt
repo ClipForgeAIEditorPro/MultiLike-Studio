@@ -22,6 +22,7 @@ class PcSourcesActivity : Activity() {
     private lateinit var summary: TextView
     private lateinit var encoderStatus: TextView
     private lateinit var captureBackendStatus: TextView
+    private lateinit var processingStatus: TextView
     private lateinit var sourceList: LinearLayout
     private lateinit var refreshButton: Button
     private lateinit var sceneButton: Button
@@ -111,8 +112,15 @@ class PcSourcesActivity : Activity() {
             "Aceleración de vídeo: comprobando Intel Quick Sync…",
             12f,
             Color.rgb(145, 154, 170)
-        ).apply { setPadding(0, dp(3), 0, dp(8)) }
+        ).apply { setPadding(0, dp(3), 0, 0) }
         root.addView(encoderStatus)
+
+        processingStatus = label(
+            "Escalado por GPU: se comprueba al usar WGC",
+            12f,
+            Color.rgb(145, 154, 170)
+        ).apply { setPadding(0, dp(3), 0, dp(8)) }
+        root.addView(processingStatus)
 
         val scroll = ScrollView(this)
         sourceList = LinearLayout(this).apply {
@@ -168,6 +176,23 @@ class PcSourcesActivity : Activity() {
                     encoderStatus.setTextColor(
                         if (catalog.videoEncoder.available) Color.rgb(91, 214, 159)
                         else Color.rgb(245, 186, 80)
+                    )
+                    processingStatus.text = when {
+                        !isExperimentalWgc ->
+                            "Escalado por GPU: se comprueba al usar WGC"
+                        catalog.videoProcessing.available ->
+                            "Escalado y color: acelerados por GPU Intel"
+                        else ->
+                            "Escalado y color: modo compatible · " + catalog.videoProcessing.message
+                    }
+                    processingStatus.setTextColor(
+                        if (isExperimentalWgc && catalog.videoProcessing.available) {
+                            Color.rgb(91, 214, 159)
+                        } else if (isExperimentalWgc) {
+                            Color.rgb(245, 186, 80)
+                        } else {
+                            Color.rgb(145, 154, 170)
+                        }
                     )
                     summary.text = buildString {
                         append(catalog.sources.size)

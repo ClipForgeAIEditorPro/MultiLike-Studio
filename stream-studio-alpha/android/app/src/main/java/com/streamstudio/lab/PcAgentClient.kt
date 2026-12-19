@@ -50,8 +50,10 @@ internal object PcAgentClient {
             throw IOException("El agente de la laptop no confirmó que está activo o usa otra versión.")
         }
         val videoEncoder = PcVideoEncoderStatusParser.parse(health.optJSONObject("videoEncoder"))
+        val videoProcessing = PcVideoProcessingStatusParser.parse(health.optJSONObject("videoProcessing"))
         return PcSourceCatalogParser.parse(request("GET", "/v1/sources")).copy(
             videoEncoder = videoEncoder,
+            videoProcessing = videoProcessing,
             windowCaptureBackend = health.optString("windowCaptureBackend", "gdi")
                 .lowercase(java.util.Locale.ROOT)
         )
