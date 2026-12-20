@@ -54,6 +54,10 @@ try {
         '$Process.Dispose()',
         '$Process.WaitForExit(4000)',
         'Get-MultiLikeSourceState',
+        'Get-MediaMtxPathHealth',
+        '/v3/paths/get/',
+        'mediaServerReady = [bool]$mediaServer.ready',
+        'mediaServerReaderCount = [int]$mediaServer.readerCount',
         'startupAgeSeconds',
         '(Get-Date).AddSeconds(15)',
         'La fuente no entregó fotogramas o audio en 15 segundos.'
