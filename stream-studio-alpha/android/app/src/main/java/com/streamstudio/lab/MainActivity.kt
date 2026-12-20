@@ -65,13 +65,13 @@ class MainActivity : Activity() {
 
         addActionCard(
             content,
-            "02  ·  ESTUDIO PRINCIPAL",
-            "Editor de escenas",
-            "Ordena el juego y la webcam en un lienzo vertical, ajusta el encuadre y prepara la salida para compartir pantalla.",
-            "Abrir editor de escenas",
+            "02  ·  COMPOSITOR TIKTOK",
+            "Editor de escenas 9:16",
+            "Previsualiza el vídeo real, mueve y redimensiona juego y webcam, ajusta el audio y guarda tu escena vertical antes de abrir Salida TikTok.",
+            "Abrir compositor 9:16",
             COLOR_ACCENT
         ) {
-            startActivity(Intent(this, SceneEditorActivity::class.java))
+            startActivity(Intent(this, TikTokSceneComposerActivity::class.java))
         }
 
         val statusPanel = LinearLayout(this).apply {
