@@ -413,12 +413,13 @@ class TikTokSceneComposerActivity : Activity() {
                 rotation = item.rotationDegrees.toFloat()
                 contentDescription = source.displayName
             }
-            val playerView = PlayerView(this).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                setShutterBackgroundColor(Color.BLACK)
-                setBackgroundColor(Color.BLACK)
-            }
+            val playerView = layoutInflater.inflate(
+                R.layout.view_tiktok_output_player, frame, false
+            ) as PlayerView
+            playerView.useController = false
+            playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            playerView.setShutterBackgroundColor(Color.BLACK)
+            playerView.setBackgroundColor(Color.BLACK)
             frame.addView(playerView, FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
             ))
