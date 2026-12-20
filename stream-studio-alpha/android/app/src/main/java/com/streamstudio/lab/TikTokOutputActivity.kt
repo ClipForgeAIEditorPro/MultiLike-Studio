@@ -43,16 +43,10 @@ class TikTokOutputActivity : Activity() {
     private val firstFrameWatchdog = Runnable {
         val plan = currentPlan ?: return@Runnable
         if (readySourceIds.size >= expectedVideoCount) return@Runnable
-        val missing = plan.videoLayers.filterNot { readySourceIds.contains(it.stream.sourceId) }
-        val details = missing.joinToString(" · ") {
-            it.stream.displayName + ": " + TikTokOutputDiagnostics.describe(it.stream)
-        }
-        showStatus("Sin primer fotograma confirmado en Android. $details")
-        missing.forEach { item ->
-            val player = videoPlayers[item.stream.sourceId]?.second ?: return@forEach
-            scheduleReconnect(item, player, "No llegó el primer fotograma")
-        }
-        uiHandler.postDelayed(this, 10_000L)
+        val missingIds = plan.videoLayers
+            .filterNot { readySourceIds.contains(it.stream.sourceId) }
+            .map { it.stream.sourceId }
+        refreshDiagnosticsAndReconnect(missingIds)
     }
     private lateinit var root: FrameLayout
     private lateinit var canvas: FrameLayout
@@ -204,6 +198,42 @@ class TikTokOutputActivity : Activity() {
             }.onFailure {
                 showStatus("No se pudo iniciar el audio ${source.displayName}: " +
                     (it.message ?: "error"))
+            }
+        }
+    }
+
+    private fun refreshDiagnosticsAndReconnect(missingSourceIds: List<String>) {
+        worker.execute {
+            val refreshed = runCatching { PcAgentClient.fetchStreams() }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val plan = currentPlan ?: return@runOnUiThread
+                val latestById = refreshed.getOrNull()?.associateBy { it.sourceId }.orEmpty()
+                val updatedLayers = plan.videoLayers.map { layer ->
+                    val updatedStream = latestById[layer.stream.sourceId]
+                    if (updatedStream == null) layer else layer.copy(stream = updatedStream)
+                }
+                val updatedPlan = plan.copy(videoLayers = updatedLayers)
+                currentPlan = updatedPlan
+                val missing = updatedPlan.videoLayers.filter {
+                    it.stream.sourceId in missingSourceIds &&
+                        !readySourceIds.contains(it.stream.sourceId)
+                }
+                val details = missing.joinToString(" · ") {
+                    it.stream.displayName + ": " + TikTokOutputDiagnostics.describe(it.stream)
+                }
+                val refreshError = refreshed.exceptionOrNull()?.message
+                showStatus(
+                    "Sin primer fotograma confirmado en Android. " + details +
+                        if (refreshError.isNullOrBlank()) "" else " · No se pudo actualizar el diagnóstico: " + refreshError.take(90)
+                )
+                missing.forEach { item ->
+                    val player = videoPlayers[item.stream.sourceId]?.second ?: return@forEach
+                    scheduleReconnect(item, player, "No llegó el primer fotograma")
+                }
+                if (readySourceIds.size < expectedVideoCount) {
+                    uiHandler.postDelayed(firstFrameWatchdog, 10_000L)
+                }
             }
         }
     }
