@@ -150,6 +150,8 @@ try {
         'studio-core-android-latest/app-debug.apk',
         'studio-core-android-latest/SHA256SUMS.txt',
         'Update-PublishedAsset',
+        'Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe"',
+        'Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe"',
         'Get-FileHash -LiteralPath $apkPath -Algorithm SHA256',
         'El SHA-256 del APK no coincide'
     )) {
