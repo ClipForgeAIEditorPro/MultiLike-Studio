@@ -11,6 +11,8 @@ foreach ($required in @(
     '--validate-conf=',
     'Get-NetTCPConnection -LocalPort 8554 -State Listen',
     'Get-NetTCPConnection -LocalPort 1935 -State Listen',
+    'Get-NetTCPConnection -LocalPort 9997 -State Listen',
+    'apiListeners.Count -gt 0',
     'LocalAddress -ne ''127.0.0.1''',
     'sameConfig',
     'server-validate.log',
@@ -35,6 +37,8 @@ foreach ($setting in @(
     'webrtc: false',
     'srt: false',
     'rtspAddress: 127.0.0.1:8554',
+    'api: true',
+    'apiAddress: 127.0.0.1:9997',
     'rtmpAddress: 127.0.0.1:1935'
 )) {
     if (-not $config.Contains($setting)) {
