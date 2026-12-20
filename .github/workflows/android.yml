@@ -66,8 +66,7 @@ jobs:
           files: |
             ${{ runner.temp }}/multilike-apk/app-debug.apk
             ${{ runner.temp }}/multilike-apk/SHA256SUMS.txt
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/upload-artifact@v4
         with:
           name: multilike-studio-android-apks
