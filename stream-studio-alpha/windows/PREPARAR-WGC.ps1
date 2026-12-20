@@ -81,8 +81,8 @@ try {
     Move-Item -LiteralPath $stagingPath -Destination $destinationPath -Force
     Write-Host ''
     Write-Host 'WGC quedó instalado correctamente.' -ForegroundColor Green
-    Write-Host 'Ahora ejecuta INICIAR-SERVIDOR-LOCAL.cmd wgc para probarlo.'
-    Write-Host 'Para volver al método normal ejecuta INICIAR-SERVIDOR-LOCAL.cmd gdi.'
+    Write-Host 'Ahora ejecuta INICIAR-SERVIDOR-LOCAL.cmd para iniciar la captura WGC.'
+    Write-Host 'WGC es el método predeterminado; no necesitas cambiar a GDI.'
     exit 0
 }
 catch {
