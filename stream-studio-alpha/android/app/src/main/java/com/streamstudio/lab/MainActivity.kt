@@ -45,7 +45,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(8))
         })
         content.addView(label(
-            "Captura las señales en Windows, organiza tus escenas desde Android y envía la transmisión desde el teléfono.",
+            "Captura las señales en Windows, organiza una escena vertical en Android y compártela desde TikTok LIVE.",
             14f,
             COLOR_MUTED
         ).apply {
@@ -67,7 +67,7 @@ class MainActivity : Activity() {
             content,
             "02  ·  ESTUDIO PRINCIPAL",
             "Editor de escenas",
-            "Ordena hasta dos capas de vídeo, ajusta su tamaño, mezcla el audio y configura la salida RTMP.",
+            "Ordena el juego y la webcam en un lienzo vertical, ajusta el encuadre y prepara la salida para compartir pantalla.",
             "Abrir editor de escenas",
             COLOR_ACCENT
         ) {
@@ -76,15 +76,6 @@ class MainActivity : Activity() {
 
         addActionCard(
             content,
-            "03  ·  MODO AUTÓNOMO",
-            "Cámara o pantalla del teléfono",
-            "Abre el modo alternativo de emisión que utiliza la cámara o la captura de pantalla de Android.",
-            "Abrir modo autónomo",
-            COLOR_MUTED
-        ) {
-            startActivity(Intent(this, RtmpStudioActivity::class.java))
-        }
-
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
