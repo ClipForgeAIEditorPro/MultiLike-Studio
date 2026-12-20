@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -51,6 +53,26 @@ class TikTokSceneComposerActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val previews = linkedMapOf<String, PreviewLayer>()
     private val firstFrames = mutableSetOf<String>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val reconnectAttempts = mutableMapOf<String, Int>()
+    private val reconnectCallbacks = mutableMapOf<String, Runnable>()
+    private val firstFrameWatchdog = Runnable {
+        if (composition.layers.isEmpty() || firstFrames.size >= composition.layers.size) return@Runnable
+        val missingIds = composition.layers.map { it.sourceId }.filterNot { firstFrames.contains(it) }
+        worker.execute {
+            val latest = runCatching { PcAgentClient.fetchStreams() }.getOrNull()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || firstFrames.size >= composition.layers.size) return@runOnUiThread
+                val latestById = latest?.associateBy { it.sourceId }.orEmpty()
+                val details = missingIds.mapNotNull { id ->
+                    val source = latestById[id] ?: videoSources.firstOrNull { it.sourceId == id }
+                    source?.let { it.displayName + ": " + TikTokOutputDiagnostics.describe(it) }
+                }.joinToString(" · ")
+                status.text = "Sin primer fotograma visible en la vista previa. " +
+                    details.ifBlank { "Comprueba el publisher de Windows, MediaMTX y el lector RTSP del Motorola." }
+            }
+        }
+    }
     private val prefs by lazy { getSharedPreferences("scene-layout", MODE_PRIVATE) }
     private val presetLibraryKey = "scene_presets_v1"
     private val presetActiveIdKey = "active_scene_preset_id"
@@ -412,7 +434,10 @@ class TikTokSceneComposerActivity : Activity() {
                     eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long
                 ) {
                     firstFrames.add(source.sourceId)
+                    reconnectCallbacks.remove(source.sourceId)?.let(mainHandler::removeCallbacks)
+                    reconnectAttempts.remove(source.sourceId)
                     if (firstFrames.size >= composition.layers.size) {
+                        mainHandler.removeCallbacks(firstFrameWatchdog)
                         status.text = "Todas las capas están llegando al Motorola."
                     }
                 }
@@ -427,9 +452,12 @@ class TikTokSceneComposerActivity : Activity() {
                     }
                 }
                 override fun onPlayerError(error: PlaybackException) {
+                    val diagnostic = TikTokOutputDiagnostics.describe(source)
                     status.text = "Fallo recibiendo " + source.displayName + ": " +
                         error.errorCodeName + " · " +
-                        (error.message ?: "sin detalle").take(120)
+                        (error.message ?: "sin detalle").take(100) +
+                        ". " + diagnostic + " · reconectando…"
+                    schedulePreviewReconnect(source, player)
                 }
             })
             playerView.player = player
@@ -448,6 +476,8 @@ class TikTokSceneComposerActivity : Activity() {
         }
         updateLayerPicker()
         updateSelectedControls()
+        mainHandler.removeCallbacks(firstFrameWatchdog)
+        mainHandler.postDelayed(firstFrameWatchdog, 10_000L)
         outputButton.isEnabled = true
         saveButton.isEnabled = true
     }
@@ -507,6 +537,33 @@ class TikTokSceneComposerActivity : Activity() {
             }
             true
         }
+    }
+
+    private fun schedulePreviewReconnect(source: PcActiveStream, player: ExoPlayer) {
+        val sourceId = source.sourceId
+        if (isFinishing || isDestroyed || previews[sourceId]?.player !== player) return
+        reconnectCallbacks.remove(sourceId)?.let(mainHandler::removeCallbacks)
+        val attempt = ((reconnectAttempts[sourceId] ?: 0) + 1).coerceAtMost(8)
+        reconnectAttempts[sourceId] = attempt
+        val delayMs = minOf(15_000L, 1_000L shl (attempt - 1).coerceAtMost(4))
+        val retry = Runnable {
+            if (isFinishing || isDestroyed || previews[sourceId]?.player !== player) return@Runnable
+            runCatching {
+                player.stop()
+                player.setMediaSource(
+                    RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                        .createMediaSource(MediaItem.fromUri(source.streamUrl))
+                )
+                player.prepare()
+                player.playWhenReady = true
+            }.onFailure {
+                schedulePreviewReconnect(source, player)
+            }
+        }
+        reconnectCallbacks[sourceId] = retry
+        mainHandler.postDelayed(retry, delayMs)
+        status.text = "Reconectando " + source.displayName + " en " +
+            (delayMs / 1000L) + "s (intento " + attempt + ")."
     }
 
     private fun currentLayer(sourceId: String): SceneCanvasLayerLayout? =
@@ -820,6 +877,10 @@ class TikTokSceneComposerActivity : Activity() {
 
     private fun releasePreviews() {
         firstFrames.clear()
+        mainHandler.removeCallbacks(firstFrameWatchdog)
+        reconnectCallbacks.values.forEach(mainHandler::removeCallbacks)
+        reconnectCallbacks.clear()
+        reconnectAttempts.clear()
         previews.values.forEach { preview ->
             preview.playerView.player = null
             runCatching { preview.player.stop() }
