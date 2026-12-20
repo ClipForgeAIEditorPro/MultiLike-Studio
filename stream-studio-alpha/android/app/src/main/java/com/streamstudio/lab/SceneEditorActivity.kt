@@ -82,6 +82,7 @@ class SceneEditorActivity : Activity() {
     private lateinit var additionalDestinationsInput: EditText
     private lateinit var primaryCanvasProfileSpinner: Spinner
     private lateinit var editVerticalCanvasButton: Button
+    private lateinit var tikTokOutputButton: Button
     private lateinit var startBroadcastButton: Button
     private lateinit var stopBroadcastButton: Button
     private lateinit var saveSceneButton: Button
@@ -295,6 +296,7 @@ class SceneEditorActivity : Activity() {
             maxLines = 20
         }
         root.addView(pipelineHealth)
+        pipelineHealth.visibility = View.GONE
         exportDiagnosticsButton = Button(this).apply {
             text = "Compartir registro de prueba (hasta 60 min)"
             val savedLog = File(filesDir, SceneDiagnosticsHistoryStore.FILE_RELATIVE_PATH)
@@ -304,6 +306,7 @@ class SceneEditorActivity : Activity() {
         root.addView(exportDiagnosticsButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
         ).apply { bottomMargin = dp(6) })
+        exportDiagnosticsButton.visibility = View.GONE
 
         val scenePresetBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -337,6 +340,15 @@ class SceneEditorActivity : Activity() {
         root.addView(editVerticalCanvasButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(40)
         ).apply { bottomMargin = dp(4) })
+
+        tikTokOutputButton = Button(this).apply {
+            text = "SALIDA TIKTOK · PANTALLA COMPLETA"
+            isEnabled = false
+            setOnClickListener { openTikTokOutput() }
+        }
+        root.addView(tikTokOutputButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { bottomMargin = dp(8) })
 
         val layoutHistoryBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -514,7 +526,7 @@ class SceneEditorActivity : Activity() {
         ).apply { topMargin = dp(10); bottomMargin = dp(8) })
 
         canvasTitle = label(
-            "VISTA PREVIA · RTSP por USB",
+            "VISTA PREVIA · FUENTES USB",
             10f,
             Color.rgb(72, 207, 231)
         )
@@ -549,6 +561,7 @@ class SceneEditorActivity : Activity() {
         root.addView(serverInput, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
         ).apply { topMargin = dp(8) })
+        serverInput.visibility = View.GONE
 
         keyInput = EditText(this).apply {
             isSaveEnabled = false
@@ -564,6 +577,7 @@ class SceneEditorActivity : Activity() {
         root.addView(keyInput, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(44)
         ).apply { topMargin = dp(6) })
+        keyInput.visibility = View.GONE
 
         val profileSelectionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -588,6 +602,7 @@ class SceneEditorActivity : Activity() {
         root.addView(profileSelectionRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
         ).apply { topMargin = dp(6) })
+        profileSelectionRow.visibility = View.GONE
 
         additionalDestinationsInput = EditText(this).apply {
             isSaveEnabled = false
@@ -608,6 +623,7 @@ class SceneEditorActivity : Activity() {
         root.addView(additionalDestinationsInput, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(72)
         ).apply { topMargin = dp(6) })
+        additionalDestinationsInput.visibility = View.GONE
 
         val broadcastButtons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -626,9 +642,10 @@ class SceneEditorActivity : Activity() {
         root.addView(broadcastButtons, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(46)
         ).apply { topMargin = dp(4) })
+        broadcastButtons.visibility = View.GONE
 
         root.addView(label(
-            "La clave solo permanece en memoria durante el inicio. El destino principal usa el formato seleccionado; en cada destino extra puedes añadir |horizontal o |vertical al final para asignarle su propio lienzo.",
+            "Prepara tu escena vertical y después pulsa Salida TikTok. TikTok será quien comparta esta pantalla y gestione el LIVE.",
             10f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(4), 0, 0) })
@@ -637,7 +654,7 @@ class SceneEditorActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
         setContentView(rootScroll)
-        canvas.post { updateCanvasAspect() }
+        canvas.post { updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16) }
     }
 
     private fun updateCanvasAspect(profile: SceneCanvasProfile = SceneCanvasProfile.LANDSCAPE_16_9) {
@@ -2241,6 +2258,25 @@ class SceneEditorActivity : Activity() {
             editVerticalCanvasButton.isEnabled = layers.isNotEmpty() &&
                 !broadcastActive && pendingBroadcastStart == null
         }
+        if (::tikTokOutputButton.isInitialized) {
+            tikTokOutputButton.isEnabled = layers.isNotEmpty() && !loading
+        }
+    }
+
+    private fun openTikTokOutput() {
+        if (loading || layers.isEmpty()) {
+            status.text = "Primero conecta y activa la ventana del juego o la webcam."
+            return
+        }
+        persistLayouts()
+        val compositions = runCatching { resolveCurrentCanvasCompositions() }.getOrElse {
+            status.text = it.message ?: "No se pudo preparar la composición vertical."
+            return
+        }
+        persistCanvasCompositions(compositions)
+        releaseLayers()
+        status.text = "Abriendo la salida vertical para TikTok…"
+        startActivity(Intent(this, TikTokOutputActivity::class.java))
     }
 
     private fun showSaveSceneDialog() {
