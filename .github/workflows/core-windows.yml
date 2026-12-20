@@ -84,6 +84,7 @@ jobs:
             'build/audio/Release/multilike-audio.exe',
             'build/wgc/Release/multilike-capture-wgc.exe',
             'stream-studio-alpha/windows/SETUP.ps1',
+            'stream-studio-alpha/windows/SETUP.cmd',
             'stream-studio-alpha/windows/server-only.ps1',
             'stream-studio-alpha/windows/mediamtx.yml',
             'stream-studio-alpha/windows/AGENTE-LOCAL.ps1',
