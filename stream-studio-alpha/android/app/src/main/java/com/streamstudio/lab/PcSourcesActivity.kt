@@ -70,7 +70,7 @@ class PcSourcesActivity : Activity() {
         root.addView(label("FUENTES DE TU LAPTOP", 13f, Color.rgb(72, 207, 231)))
         root.addView(label("Control desde el celular", 25f))
         root.addView(label(
-            "La laptop entrega las fuentes; tu celular compone y transmite el directo. Elige qué señales activar y la calidad con la que llegan al teléfono.",
+            "La laptop envía cada fuente por USB; tu celular compone la escena vertical y TikTok comparte la pantalla. Elige qué señales activar.",
             14f,
             Color.rgb(170, 177, 190)
         ).apply {
@@ -140,7 +140,7 @@ class PcSourcesActivity : Activity() {
         ))
 
         root.addView(label(
-            "Activa cada fuente por separado. En Abrir escena puedes componer hasta dos vídeos, mezclar el audio y emitir desde el celular a un destino RTMP. La laptop captura y envía las señales.",
+            "Activa por separado el juego o navegador, la webcam, el micrófono y el audio del PC. Después abre el editor, guarda tu escena 9:16 y usa Salida TikTok para compartir la pantalla.",
             12f,
             Color.rgb(145, 154, 170)
         ).apply { setPadding(0, dp(12), 0, 0) })
