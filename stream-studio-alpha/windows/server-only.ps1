@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force $logs | Out-Null
 & $adb get-state
 if ($LASTEXITCODE -ne 0) { throw 'Conecta el teléfono por USB, activa depuración y acepta la autorización.' }
 
-$ports = @(8554, 1935, 8766)
+$ports = @(8554, 8766)
 foreach ($port in $ports) {
     & $adb reverse "tcp:$port" "tcp:$port"
     if ($LASTEXITCODE -ne 0) {
@@ -123,23 +123,21 @@ try {
             [Environment]::NewLine + ($validationDetails -join [Environment]::NewLine))
     }
 
-    # Reuse an existing MediaMTX only when both listeners belong to the exact
+    # Reuse an existing MediaMTX only when RTSP and its diagnostics API belong to the exact
     # executable and configuration used by this installation. Never kill an
     # unrelated process just because it occupies one of these ports.
     $rtspListeners = @(Get-NetTCPConnection -LocalPort 8554 -State Listen -ErrorAction SilentlyContinue)
-    $rtmpListeners = @(Get-NetTCPConnection -LocalPort 1935 -State Listen -ErrorAction SilentlyContinue)
     $apiListeners = @(Get-NetTCPConnection -LocalPort 9997 -State Listen -ErrorAction SilentlyContinue)
-    $allMtxListeners = @($rtspListeners) + @($rtmpListeners) + @($apiListeners)
+    $allMtxListeners = @($rtspListeners) + @($apiListeners)
     if ($allMtxListeners.Count -gt 0) {
         $rtspOwners = @($rtspListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
-        $rtmpOwners = @($rtmpListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
         $apiOwners = @($apiListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
         $sharedOwners = @($rtspOwners | Where-Object {
-            ($rtmpOwners -contains $_) -and ($apiOwners -contains $_)
+            $apiOwners -contains $_
         })
         $reused = $false
 
-        if ($rtspListeners.Count -gt 0 -and $rtmpListeners.Count -gt 0 -and $apiListeners.Count -gt 0 -and
+        if ($rtspListeners.Count -gt 0 -and $apiListeners.Count -gt 0 -and
             $sharedOwners.Count -eq 1 -and $allMtxListeners.Count -eq @($allMtxListeners | Where-Object { $_.OwningProcess -eq $sharedOwners[0] }).Count) {
             $candidatePid = [int]$sharedOwners[0]
             $candidateInfo = $null
