@@ -377,6 +377,8 @@ class TikTokSceneComposerActivity : Activity() {
 
     private fun renderEmpty() {
         releasePreviews()
+        videoSources = emptyList()
+        audioSources = emptyList()
         canvas.removeAllViews()
         composition = SceneCanvasComposition(SceneCanvasProfile.PORTRAIT_9_16, emptyList())
         selectedSourceId = null
@@ -581,11 +583,13 @@ class TikTokSceneComposerActivity : Activity() {
 
     private fun applyLayer(item: SceneCanvasLayerLayout) {
         val preview = previews[item.sourceId] ?: return
-        val width = (canvas.width * item.width).roundToInt().coerceAtLeast(1)
-        val height = (canvas.height * item.height).roundToInt().coerceAtLeast(1)
+        val canvasWidth = canvas.width.takeIf { it > 0 } ?: dp(264)
+        val canvasHeight = canvas.height.takeIf { it > 0 } ?: dp(469)
+        val width = (canvasWidth * item.width).roundToInt().coerceAtLeast(1)
+        val height = (canvasHeight * item.height).roundToInt().coerceAtLeast(1)
         val params = FrameLayout.LayoutParams(width, height)
-        params.leftMargin = (canvas.width * item.x).roundToInt()
-        params.topMargin = (canvas.height * item.y).roundToInt()
+        params.leftMargin = (canvasWidth * item.x).roundToInt()
+        params.topMargin = (canvasHeight * item.y).roundToInt()
         preview.frame.layoutParams = params
         preview.frame.alpha = item.opacity
         preview.frame.visibility = if (item.visible) View.VISIBLE else View.INVISIBLE
