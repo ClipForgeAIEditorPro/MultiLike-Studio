@@ -3,6 +3,8 @@ logLevel: info
 logDestinations: [stdout]
 rtsp: true
 rtspAddress: 127.0.0.1:8554
+api: true
+apiAddress: 127.0.0.1:9997
 rtspTransports: [tcp]
 rtmp: true
 rtmpAddress: 127.0.0.1:1935
