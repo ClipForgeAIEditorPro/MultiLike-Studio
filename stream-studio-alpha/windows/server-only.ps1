@@ -128,14 +128,18 @@ try {
     # unrelated process just because it occupies one of these ports.
     $rtspListeners = @(Get-NetTCPConnection -LocalPort 8554 -State Listen -ErrorAction SilentlyContinue)
     $rtmpListeners = @(Get-NetTCPConnection -LocalPort 1935 -State Listen -ErrorAction SilentlyContinue)
-    $allMtxListeners = @($rtspListeners) + @($rtmpListeners)
+    $apiListeners = @(Get-NetTCPConnection -LocalPort 9997 -State Listen -ErrorAction SilentlyContinue)
+    $allMtxListeners = @($rtspListeners) + @($rtmpListeners) + @($apiListeners)
     if ($allMtxListeners.Count -gt 0) {
         $rtspOwners = @($rtspListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
         $rtmpOwners = @($rtmpListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
-        $sharedOwners = @($rtspOwners | Where-Object { $rtmpOwners -contains $_ })
+        $apiOwners = @($apiListeners | ForEach-Object { [int]$_.OwningProcess } | Sort-Object -Unique)
+        $sharedOwners = @($rtspOwners | Where-Object {
+            ($rtmpOwners -contains $_) -and ($apiOwners -contains $_)
+        })
         $reused = $false
 
-        if ($rtspListeners.Count -gt 0 -and $rtmpListeners.Count -gt 0 -and
+        if ($rtspListeners.Count -gt 0 -and $rtmpListeners.Count -gt 0 -and $apiListeners.Count -gt 0 -and
             $sharedOwners.Count -eq 1 -and $allMtxListeners.Count -eq @($allMtxListeners | Where-Object { $_.OwningProcess -eq $sharedOwners[0] }).Count) {
             $candidatePid = [int]$sharedOwners[0]
             $candidateInfo = $null
@@ -223,9 +227,8 @@ try {
         Write-Warning 'Captura GDI heredada: no se recomienda para juegos DirectX ni ventanas cubiertas.'
     }
     Write-Host 'Control del catálogo: http://127.0.0.1:8766/v1/sources (solo USB ADB).'
-    Write-Host 'RTSP: 127.0.0.1:8554 | RTMP: 127.0.0.1:1935'
-    Write-Host 'En Android: RTMP de prueba rtmp://127.0.0.1:1935/live, clave test.'
-    Write-Host 'Para comprobar la salida en PC: rtsp://127.0.0.1:8554/live/test'
+    Write-Host 'RTSP de fuentes: 127.0.0.1:8554 | API de diagnóstico local: 127.0.0.1:9997'
+    Write-Host 'El teléfono recibe las fuentes por el túnel USB; TikTok comparte la salida del Motorola.'
     Write-Host 'Mantén esta ventana abierta. Ctrl+C libera los túneles USB y detiene los servicios iniciados por esta ventana.'
     if ($serverReused -or -not $agentOwned) { Write-Host 'Las instancias que ya estaban activas se mantienen para poder reutilizarlas.' }
     while (-not $server.HasExited) {
