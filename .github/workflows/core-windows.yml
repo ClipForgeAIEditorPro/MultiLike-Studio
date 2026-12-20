@@ -6,6 +6,11 @@ on:
       - 'stream-studio-alpha/windows/**'
       - '.github/workflows/core-windows.yml'
   workflow_dispatch:
+
+concurrency:
+  group: core-windows-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
