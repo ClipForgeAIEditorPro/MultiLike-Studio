@@ -658,7 +658,7 @@ class SceneEditorActivity : Activity() {
         canvas.post { updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16) }
     }
 
-    private fun updateCanvasAspect(profile: SceneCanvasProfile = SceneCanvasProfile.LANDSCAPE_16_9) {
+    private fun updateCanvasAspect(profile: SceneCanvasProfile = SceneCanvasProfile.PORTRAIT_9_16) {
         val width = canvas.width
         if (width <= 0) return
         val params = canvas.layoutParams
@@ -774,7 +774,7 @@ class SceneEditorActivity : Activity() {
         } else {
             status.text = "Solicitando " + selectedVideos.size + " señal(es) de vídeo por USB."
             canvas.post {
-                updateCanvasAspect()
+                updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16)
                 selectedVideos.forEachIndexed { index, stream ->
                     addVideoLayer(stream, index, selectedVideos.size)
                 }
@@ -1484,12 +1484,12 @@ class SceneEditorActivity : Activity() {
         updateHistoryButtons()
     }
 
-    private fun canEditHorizontalLayout(): Boolean =
-        livePreviewProfile == SceneCanvasProfile.LANDSCAPE_16_9
+    private fun canEditSceneLayout(): Boolean =
+        !broadcastActive && pendingBroadcastStart == null
 
     private fun updateHistoryButtons() {
         if (::undoLayoutButton.isInitialized) {
-            val enabled = canEditHorizontalLayout()
+            val enabled = canEditSceneLayout()
             undoLayoutButton.isEnabled = enabled && layers.isNotEmpty() && layoutHistory.canUndo
             redoLayoutButton.isEnabled = enabled && layers.isNotEmpty() && layoutHistory.canRedo
         }
@@ -1545,7 +1545,7 @@ class SceneEditorActivity : Activity() {
             return
         }
         val layout = (selected.frame.tag as? SceneLayerLayout) ?: selected.layout
-        val enabled = canEditHorizontalLayout()
+        val enabled = canEditSceneLayout()
         selectedLayerLabel.text = "Capa: " + selected.stream.displayName.take(22)
         lockLayerButton.text = if (layout.locked) "Desbloquear" else "Bloquear"
         lockLayerButton.isEnabled = enabled
@@ -1567,7 +1567,7 @@ class SceneEditorActivity : Activity() {
         cropZoomSeekBar.progress = ((crop.zoom - 1f) * 100f).roundToInt().coerceIn(0, 200)
         cropPanXSeekBar.progress = (100f + crop.panX * 100f).roundToInt().coerceIn(0, 200)
         cropPanYSeekBar.progress = (100f + crop.panY * 100f).roundToInt().coerceIn(0, 200)
-        val enabled = !layout.locked && canEditHorizontalLayout()
+        val enabled = !layout.locked && canEditSceneLayout()
         cropZoomSeekBar.isEnabled = enabled
         cropPanXSeekBar.isEnabled = enabled && crop.zoom > 1f
         cropPanYSeekBar.isEnabled = enabled && crop.zoom > 1f
@@ -2264,7 +2264,7 @@ class SceneEditorActivity : Activity() {
     }
 
     private fun updateScenePresetButtons() {
-        val canEdit = canEditHorizontalLayout()
+        val canEdit = canEditSceneLayout()
         if (::saveSceneButton.isInitialized) saveSceneButton.isEnabled = layers.isNotEmpty() && canEdit
         if (::manageScenesButton.isInitialized) {
             manageScenesButton.isEnabled = readScenePresets()?.isNotEmpty() == true && canEdit
