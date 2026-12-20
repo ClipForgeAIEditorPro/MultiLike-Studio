@@ -10,7 +10,6 @@ $workflow = Get-Content -LiteralPath $workflowPath -Raw
 foreach ($required in @(
     '--validate-conf=',
     'Get-NetTCPConnection -LocalPort 8554 -State Listen',
-    'Get-NetTCPConnection -LocalPort 1935 -State Listen',
     'Get-NetTCPConnection -LocalPort 9997 -State Listen',
     'apiListeners.Count -gt 0',
     'LocalAddress -ne ''127.0.0.1''',
@@ -32,14 +31,13 @@ foreach ($required in @(
 }
 foreach ($setting in @(
     'rtsp: true',
-    'rtmp: true',
+    'rtmp: false',
     'hls: false',
     'webrtc: false',
     'srt: false',
     'rtspAddress: 127.0.0.1:8554',
     'api: true',
-    'apiAddress: 127.0.0.1:9997',
-    'rtmpAddress: 127.0.0.1:1935'
+    'apiAddress: 127.0.0.1:9997'
 )) {
     if (-not $config.Contains($setting)) {
         throw "MediaMTX configuration is missing or changed unexpectedly: $setting"
@@ -66,4 +64,7 @@ if ($launcherScript.Contains('if /I "%~1"=="gdi" goto launch_server')) {
 if (-not $serverScript.Contains("WindowCaptureBackend = 'wgc'")) {
     throw 'The local server script must default to WGC.'
 }
-Write-Host 'MediaMTX startup, WGC-by-default launcher, diagnostics and package tests passed.'
+if ($config -match '(?m)^\s*rtmp:\s*true\s*
+) { throw 'RTMP must remain disabled; TikTok owns publishing.' }
+if ($serverScript -match '1935|rtmpListeners|rtmpOwners') { throw 'The Windows source bridge must not create or reserve an RTMP tunnel.' }
+Write-Host 'MediaMTX RTSP-only startup, WGC-by-default launcher, diagnostics and package tests passed.'
