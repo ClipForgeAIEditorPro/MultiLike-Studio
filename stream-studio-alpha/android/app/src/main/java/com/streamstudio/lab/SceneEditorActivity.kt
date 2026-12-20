@@ -110,7 +110,7 @@ class SceneEditorActivity : Activity() {
     private var gestureStartSnapshot: Map<String, SceneLayerLayout>? = null
     private var activeAudioStreams: List<PcActiveStream> = emptyList()
     private var broadcastActive = false
-    private var livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+    private var livePreviewProfile = SceneCanvasProfile.PORTRAIT_9_16
     private var screenActive = false
     private var broadcastPreviewView: TextureView? = null
     private var broadcastPreviewSurface: Surface? = null
@@ -141,9 +141,9 @@ class SceneEditorActivity : Activity() {
             if (broadcastActive != active) {
                 broadcastActive = active
                 if (!active && pendingBroadcastStart == null) {
-                    livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+                    livePreviewProfile = SceneCanvasProfile.PORTRAIT_9_16
                     layers.forEach { it.frame.visibility = View.VISIBLE }
-                    updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+                    updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16)
                 }
                 updateScenePresetButtons()
                 updateHistoryButtons()
@@ -190,8 +190,8 @@ class SceneEditorActivity : Activity() {
                 SceneBroadcastService.ACTION_PREVIEW_FAILED -> {
                     outputPreviewAttachRequested = false
                     removeBroadcastPreviewView(sendDetach = false)
-                    canvasTitle.text = "VISTA PREVIA · RTSP por USB"
-                    status.text = "El directo continúa, pero no se pudo abrir su vista previa compuesta."
+                    canvasTitle.text = "VISTA PREVIA · FUENTES USB"
+                    status.text = "La vista de composición no se pudo abrir. Comprueba que las fuentes USB sigan activas."
                     if (layers.isEmpty() && activityStarted) refreshScene()
                     return
                 }
@@ -214,14 +214,14 @@ class SceneEditorActivity : Activity() {
                     message.contains("desconectado", ignoreCase = true) -> {
                     broadcastActive = false
                     pipelineHealth.text = "Diagnóstico de emisión · detenido."
-                    livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
-                    updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+                    livePreviewProfile = SceneCanvasProfile.PORTRAIT_9_16
+                    updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16)
                     layers.forEach { it.frame.visibility = View.VISIBLE }
                     selectedLiveLayerId = null
                     removeBroadcastPreviewView(sendDetach = false)
                     updateScenePresetButtons()
                     updateHistoryButtons()
-                    canvasTitle.text = "VISTA PREVIA · RTSP por USB"
+                    canvasTitle.text = "VISTA PREVIA · FUENTES USB"
                     stopBroadcastButton.isEnabled = false
                     refreshButton.isEnabled = true
                     if (layers.any { it.player == null } || layers.isEmpty()) {
@@ -270,7 +270,7 @@ class SceneEditorActivity : Activity() {
         root.addView(label("MULTILIKE · ESCENA", 13f, Color.rgb(72, 207, 231)))
         root.addView(label("Organiza tu directo", 25f))
         root.addView(label(
-            "El juego ocupa el lienzo y la webcam aparece encima. Arrastra las capas y pellizca para cambiar su tamaño. Toca una capa para traerla al frente.",
+            "Organiza el juego y la webcam en una escena vertical 9:16. Arrastra las capas, pellizca para cambiar el tamaño y guarda el resultado.",
             13f,
             Color.rgb(170, 177, 190)
         ).apply { setPadding(0, dp(6), 0, dp(12)) })
@@ -288,7 +288,7 @@ class SceneEditorActivity : Activity() {
         root.addView(captureHealth)
 
         pipelineHealth = label(
-            "Diagnóstico de emisión: esperando una salida activa…",
+            "Diagnóstico antiguo de publicación RTMP.",
             10f,
             Color.rgb(112, 196, 220)
         ).apply {
@@ -1024,9 +1024,9 @@ class SceneEditorActivity : Activity() {
         } catch (error: Exception) {
             clearDestinationCredentials()
             broadcastActive = false
-            livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+            livePreviewProfile = SceneCanvasProfile.PORTRAIT_9_16
             layers.forEach { it.frame.visibility = View.VISIBLE }
-            updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+            updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16)
             selectedLiveLayerId = null
             stopBroadcastButton.isEnabled = false
             startBroadcastButton.isEnabled = layers.isNotEmpty()
@@ -1274,7 +1274,7 @@ class SceneEditorActivity : Activity() {
 
         val playerView = PlayerView(this).apply {
             useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             setShutterBackgroundColor(Color.BLACK)
             setBackgroundColor(Color.BLACK)
             alpha = layout.opacity
@@ -2585,9 +2585,9 @@ class SceneEditorActivity : Activity() {
                 }
             }
         } else {
-            livePreviewProfile = SceneCanvasProfile.LANDSCAPE_16_9
+            livePreviewProfile = SceneCanvasProfile.PORTRAIT_9_16
             layers.forEach { it.frame.visibility = View.VISIBLE }
-            updateCanvasAspect(SceneCanvasProfile.LANDSCAPE_16_9)
+            updateCanvasAspect(SceneCanvasProfile.PORTRAIT_9_16)
             removeBroadcastPreviewView(sendDetach = false)
             refreshScene()
         }
