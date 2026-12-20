@@ -102,5 +102,19 @@ jobs:
           foreach ($asset in $assets) {
             if (-not (Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" }
           }
+          # Build one extract-and-run Windows package. SETUP.cmd stays at the ZIP root.
+          $packageRoot = Join-Path $env:RUNNER_TEMP 'MultiLike-Studio-Windows'
+          $packageZip = Join-Path $env:RUNNER_TEMP 'MultiLike-Studio-Windows-setup.zip'
+          New-Item -ItemType Directory -Path $packageRoot -Force | Out-Null
+          foreach ($asset in $assets) {
+            $packageFile = Join-Path $packageRoot (Split-Path -Path $asset -Leaf)
+            Copy-Item -LiteralPath $asset -Destination $packageFile -Force
+          }
+          if (Test-Path -LiteralPath $packageZip) { Remove-Item -LiteralPath $packageZip -Force }
+          Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $packageZip -CompressionLevel Optimal
+          if (-not (Test-Path -LiteralPath $packageZip) -or (Get-Item -LiteralPath $packageZip).Length -lt 100000) {
+            throw 'The complete Windows setup ZIP was not created or is unexpectedly small.'
+          }
+          $assets += $packageZip
           gh release upload $tag --repo $env:GITHUB_REPOSITORY --clobber @assets
           if ($LASTEXITCODE -ne 0) { throw 'Windows runtime asset upload failed.' }
