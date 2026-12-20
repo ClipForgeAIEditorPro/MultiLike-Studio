@@ -158,12 +158,14 @@ try {
         'Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe"',
         'Get-FileHash -LiteralPath $apkPath -Algorithm SHA256',
         'El SHA-256 del APK no coincide',
-        'INSTALL_FAILED_UPDATE_INCOMPATIBLE',
-        'No se desinstaló la aplicación anterior ni se borraron tus escenas y ajustes.'
+        'install -r'
     )) {
         if (-not $setupText.Contains($requiredText)) {
             throw "The Windows setup is missing APK update/integrity protection: $requiredText"
         }
+    }
+    if ($setupText -match '(?i)adb\s+uninstall') {
+        throw 'Windows setup must never uninstall the existing Android app or erase its data automatically.'
     }
     foreach ($requiredAsset in @('FUENTES.ps1','PREPARAR-WGC.ps1','PREPARAR-WGC.cmd')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $requiredAsset))) {
