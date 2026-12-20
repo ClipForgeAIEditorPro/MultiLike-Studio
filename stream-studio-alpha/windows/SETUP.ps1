@@ -256,7 +256,11 @@ try {
         $quotedApkPath = '"' + $apkPath.Replace('"','\"') + '"'
         $adbInstallResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments ("install -r " + $quotedApkPath)
         if ($adbInstallResult.ExitCode -ne 0) {
-            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallResult.StandardError + $adbInstallResult.StandardOutput)
+            $installOutput = $adbInstallResult.StandardError + $adbInstallResult.StandardOutput
+            if ($installOutput -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') {
+                throw ("Android rechazó la actualización porque la firma de este APK de laboratorio no coincide con la instalada. No se desinstaló ni se borró ningún dato. El APK verificado sigue en " + $apkPath + ". Respalda tus escenas y ajustes antes de desinstalar manualmente la versión anterior.")
+            }
+            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $installOutput)
         }
         Write-Host $adbInstallResult.StandardOutput
         Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
