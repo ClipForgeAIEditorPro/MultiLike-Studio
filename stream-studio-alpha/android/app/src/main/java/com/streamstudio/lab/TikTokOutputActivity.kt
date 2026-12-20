@@ -33,9 +33,11 @@ import kotlin.math.roundToInt
 @UnstableApi
 class TikTokOutputActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
-    private val videoPlayers = mutableListOf<Pair<PlayerView, ExoPlayer>>()
+    private val videoPlayers = linkedMapOf<String, Pair<PlayerView, ExoPlayer>>()
     private val audioPlayers = mutableListOf<LaptopRtspAudioPlaybackReceiver>()
     private val readySourceIds = mutableSetOf<String>()
+    private val retryAttempts = mutableMapOf<String, Int>()
+    private val retryCallbacks = mutableMapOf<String, Runnable>()
     private val uiHandler = Handler(Looper.getMainLooper())
     private var currentPlan: TikTokOutputPlan? = null
     private val firstFrameWatchdog = Runnable {
@@ -46,6 +48,11 @@ class TikTokOutputActivity : Activity() {
             it.stream.displayName + ": " + TikTokOutputDiagnostics.describe(it.stream)
         }
         showStatus("Sin primer fotograma confirmado en Android. $details")
+        missing.forEach { item ->
+            val player = videoPlayers[item.stream.sourceId]?.second ?: return@forEach
+            scheduleReconnect(item, player, "No llegó el primer fotograma")
+        }
+        uiHandler.postDelayed(this, 10_000L)
     }
     private lateinit var root: FrameLayout
     private lateinit var canvas: FrameLayout
@@ -201,6 +208,40 @@ class TikTokOutputActivity : Activity() {
         }
     }
 
+    private fun scheduleReconnect(
+        item: TikTokOutputLayer,
+        player: ExoPlayer,
+        reason: String
+    ) {
+        val sourceId = item.stream.sourceId
+        if (isFinishing || isDestroyed || videoPlayers[sourceId]?.second !== player) return
+        retryCallbacks.remove(sourceId)?.let(uiHandler::removeCallbacks)
+        val attempt = ((retryAttempts[sourceId] ?: 0) + 1).coerceAtMost(8)
+        retryAttempts[sourceId] = attempt
+        val delayMs = minOf(15_000L, 1_000L shl (attempt - 1).coerceAtMost(4))
+        showStatus(
+            "Reconectando ${item.stream.displayName} (intento $attempt) en " +
+                "${delayMs / 1000}s. " + reason.take(130)
+        )
+        val retry = Runnable {
+            if (isFinishing || isDestroyed || videoPlayers[sourceId]?.second !== player) return@Runnable
+            runCatching {
+                player.stop()
+                player.setMediaSource(
+                    RtspMediaSource.Factory()
+                        .setForceUseRtpTcp(true)
+                        .createMediaSource(MediaItem.fromUri(item.stream.streamUrl))
+                )
+                player.prepare()
+                player.playWhenReady = true
+            }.onFailure {
+                scheduleReconnect(item, player, it.message ?: "No se pudo reiniciar el receptor RTSP")
+            }
+        }
+        retryCallbacks[sourceId] = retry
+        uiHandler.postDelayed(retry, delayMs)
+    }
+
     private fun sizePortraitCanvas(): Pair<Int, Int>? {
         val availableWidth = root.width
         val availableHeight = root.height
@@ -271,7 +312,12 @@ class TikTokOutputActivity : Activity() {
                 if (readySourceIds.add(item.stream.sourceId) &&
                     readySourceIds.size >= expectedVideoCount
                 ) {
+                    retryCallbacks.remove(item.stream.sourceId)?.let(uiHandler::removeCallbacks)
+                    retryAttempts.remove(item.stream.sourceId)
                     status.visibility = View.GONE
+                } else {
+                    retryCallbacks.remove(item.stream.sourceId)?.let(uiHandler::removeCallbacks)
+                    retryAttempts.remove(item.stream.sourceId)
                 }
             }
         })
@@ -291,12 +337,15 @@ class TikTokOutputActivity : Activity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                uiHandler.removeCallbacks(firstFrameWatchdog)
                 showStatus(
-                    "No llega ${item.stream.displayName}: " +
+                    "Se perdió ${item.stream.displayName}: " +
                         error.errorCodeName + " · " +
-                        (error.message ?: "sin detalle").take(120) + " · " +
-                        TikTokOutputDiagnostics.describe(item.stream)
+                        (error.message ?: "sin detalle").take(100) + ". Reconectando…"
+                )
+                scheduleReconnect(
+                    item,
+                    player,
+                    error.errorCodeName + " · " + TikTokOutputDiagnostics.describe(item.stream)
                 )
             }
         })
@@ -308,7 +357,7 @@ class TikTokOutputActivity : Activity() {
         )
         player.prepare()
         player.playWhenReady = true
-        videoPlayers += playerView to player
+        videoPlayers[item.stream.sourceId] = playerView to player
 
         val params = FrameLayout.LayoutParams(
             (canvasWidth * layer.width).roundToInt().coerceAtLeast(1),
@@ -328,13 +377,16 @@ class TikTokOutputActivity : Activity() {
     override fun onDestroy() {
         audioPlayers.forEach { runCatching { it.close() } }
         audioPlayers.clear()
-        videoPlayers.forEach { (view, player) ->
+        uiHandler.removeCallbacks(firstFrameWatchdog)
+        retryCallbacks.values.forEach(uiHandler::removeCallbacks)
+        retryCallbacks.clear()
+        retryAttempts.clear()
+        videoPlayers.values.forEach { (view, player) ->
             view.player = null
             runCatching { player.stop() }
             runCatching { player.release() }
         }
         videoPlayers.clear()
-        uiHandler.removeCallbacks(firstFrameWatchdog)
         worker.shutdownNow()
         stopService(Intent(this, TikTokOutputKeepAliveService::class.java))
         super.onDestroy()
