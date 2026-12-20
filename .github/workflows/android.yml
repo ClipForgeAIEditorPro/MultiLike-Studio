@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   unit-tests-and-build:
@@ -41,3 +41,26 @@ jobs:
           done
           exit 1
         working-directory: stream-studio-alpha/android
+
+      - name: Verify and publish installable lab APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$apk"
+          mkdir -p "$RUNNER_TEMP/multilike-apk"
+          cp "$apk" "$RUNNER_TEMP/multilike-apk/MultiLike-Studio-lab.apk"
+          sha256sum "$RUNNER_TEMP/multilike-apk/MultiLike-Studio-lab.apk" | tee "$RUNNER_TEMP/multilike-apk/SHA256SUMS.txt"
+          gh release view studio-core-android-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create studio-core-android-latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "MultiLike Studio Android lab APK (studio/core-engine)" --notes "Automatically built installable debug-signed lab APK. Not a production-signed release." --prerelease
+          gh release edit studio-core-android-latest --repo "$GITHUB_REPOSITORY" --title "MultiLike Studio Android lab APK (studio/core-engine)" --prerelease
+          gh release upload studio-core-android-latest "$RUNNER_TEMP/multilike-apk/MultiLike-Studio-lab.apk" "$RUNNER_TEMP/multilike-apk/SHA256SUMS.txt" --repo "$GITHUB_REPOSITORY" --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: multilike-studio-android-lab-apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: warn
