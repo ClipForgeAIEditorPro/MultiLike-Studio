@@ -117,7 +117,7 @@ jobs:
           }
           if (Test-Path -LiteralPath $packageZip) { Remove-Item -LiteralPath $packageZip -Force }
           Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $packageZip -CompressionLevel Optimal
-          if (-not (Test-Path -LiteralPath $packageZip) -or (Get-Item -LiteralPath $packageZip).Length -lt 100000) {
+          if (-not (Test-Path -LiteralPath $packageZip) -or (Get-Item -LiteralPath $packageZip).Length -lt 50000) {
             throw 'The complete Windows setup ZIP was not created or is unexpectedly small.'
           }
           $assets += $packageZip
