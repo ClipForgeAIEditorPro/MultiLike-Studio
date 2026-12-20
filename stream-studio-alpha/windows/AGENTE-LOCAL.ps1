@@ -304,7 +304,51 @@ function Get-MediaMtxPathHealth([string]$SourceId) {
         error = $null
     }
     try {
-        if ($SourceId -notmatch '^src-[0-9a-f]{20}    $items = New-Object 'System.Collections.Generic.List[object]'
+        if ($SourceId -notmatch '^src-[0-9a-f]{20}$') {
+            $result.error = 'invalid_source_id'
+            return [pscustomobject]$result
+        }
+        $uri = 'http://127.0.0.1:9997/v3/paths/get/' + [Uri]::EscapeDataString($SourceId)
+        $request = [System.Net.HttpWebRequest]::Create($uri)
+        $request.Method = 'GET'
+        $request.Timeout = 650
+        $request.ReadWriteTimeout = 650
+        $request.Proxy = $null
+        $response = $request.GetResponse()
+        try {
+            $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+            try { $payload = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        }
+        finally { $response.Dispose() }
+
+        $path = $payload | ConvertFrom-Json -ErrorAction Stop
+        $result.checked = $true
+        $result.ready = [bool]$path.ready
+        $result.readerCount = @($path.readers).Count
+        $result.tracks = @($path.tracks | ForEach-Object { [string]$_ })
+        $result.bytesReceived = [long]$path.bytesReceived
+        return [pscustomobject]$result
+    }
+    catch [System.Net.WebException] {
+        $webError = $_.Exception
+        if ($webError.Response -and [int]$webError.Response.StatusCode -eq 404) {
+            $result.checked = $true
+            $result.error = 'path_not_ready'
+        }
+        else {
+            $result.error = 'api_unavailable'
+        }
+        if ($webError.Response) { $webError.Response.Dispose() }
+        return [pscustomobject]$result
+    }
+    catch {
+        $result.error = 'invalid_api_response'
+        return [pscustomobject]$result
+    }
+}
+
+function Get-ActiveStreams {
+    $items = New-Object 'System.Collections.Generic.List[object]'
     foreach ($sourceId in @($activeStreams.Keys)) {
         $entry = $activeStreams[$sourceId]
         $entry.Process.Refresh()
@@ -325,8 +369,8 @@ function Get-MediaMtxPathHealth([string]$SourceId) {
         } else {
             86400
         }
-        # Keep a live but silent worker controllable: "starting" is temporary,
-        # while "stalled" means its process survived but media progress went stale.
+        # A live FFmpeg worker is not enough: report the publisher, server path,
+        # USB RTSP reader and rendered Android frame as distinct stages.
         $state = Get-MultiLikeSourceState -ProcessExited $entry.Process.HasExited -HasFreshOutput ([bool]$hasFreshOutput) -StartupAgeSeconds ([int][math]::Floor($startupAgeSeconds))
         $mediaServer = Get-MediaMtxPathHealth -SourceId $entry.SourceId
         $exitCode = $null
