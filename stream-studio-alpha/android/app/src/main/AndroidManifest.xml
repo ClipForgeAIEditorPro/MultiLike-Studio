@@ -24,6 +24,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/diagnostics_file_paths" />
         </provider>
+        <service android:name=".TikTokOutputKeepAliveService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <activity android:name=".TikTokOutputActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".SceneEditorActivity" android:exported="false" />
         <activity android:name=".PcSourcesActivity" android:exported="false" />
