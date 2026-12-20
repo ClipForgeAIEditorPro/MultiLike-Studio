@@ -465,6 +465,33 @@ class PcSourcesActivity : Activity() {
                     setPadding(0, dp(8), 0, dp(4))
                 })
 
+                if (stream != null) {
+                    val serverState = when {
+                        stream.mediaServerReady && stream.mediaServerReaderCount > 0 ->
+                            "SERVIDOR RTSP RECIBE · Android conectado (${stream.mediaServerReaderCount} lector/es)"
+                        stream.mediaServerReady ->
+                            "SERVIDOR RTSP RECIBE · " +
+                                (stream.mediaServerTracks.joinToString(", ").ifBlank { "pista disponible" }) +
+                                " · esperando al celular"
+                        stream.mediaServerChecked && stream.state == "active" ->
+                            "FFmpeg genera medios, pero MediaMTX NO confirma esta fuente"
+                        stream.mediaServerChecked ->
+                            "MediaMTX todavía no tiene una fuente publicada"
+                        stream.state == "active" ->
+                            "Captura activa · comprobación del servidor RTSP no disponible"
+                        else -> "Servidor RTSP: esperando publicación"
+                    }
+                    val serverColor = when {
+                        stream.mediaServerReady && stream.mediaServerReaderCount > 0 -> Color.rgb(91, 214, 159)
+                        stream.mediaServerReady -> Color.rgb(91, 214, 159)
+                        stream.mediaServerChecked -> Color.rgb(245, 186, 80)
+                        else -> Color.rgb(145, 154, 170)
+                    }
+                    card.addView(label(serverState, 10f, serverColor).apply {
+                        setPadding(0, dp(2), 0, dp(4))
+                    })
+                }
+
                 if (controllable && !stream?.streamUrl.isNullOrBlank()) {
                     card.addView(label(
                         stream?.streamUrl.orEmpty(),
