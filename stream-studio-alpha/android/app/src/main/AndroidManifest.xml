@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="MultiLike Studio" android:usesCleartextTraffic="true" android:allowBackup="false">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="MultiLike Studio" android:usesCleartextTraffic="true" android:allowBackup="false" android:allowAudioPlaybackCapture="true">
         <service android:name=".SceneBroadcastService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <service
             android:name=".RtmpCameraStreamService"
@@ -24,6 +24,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/diagnostics_file_paths" />
         </provider>
+        <activity android:name=".TikTokOutputActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".SceneEditorActivity" android:exported="false" />
         <activity android:name=".PcSourcesActivity" android:exported="false" />
         <activity android:name=".RtmpStudioActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
