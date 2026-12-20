@@ -157,7 +157,9 @@ try {
         'Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe"',
         'Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe"',
         'Get-FileHash -LiteralPath $apkPath -Algorithm SHA256',
-        'El SHA-256 del APK no coincide'
+        'El SHA-256 del APK no coincide',
+        'INSTALL_FAILED_UPDATE_INCOMPATIBLE',
+        'No se desinstaló la aplicación anterior ni se borraron tus escenas y ajustes.'
     )) {
         if (-not $setupText.Contains($requiredText)) {
             throw "The Windows setup is missing APK update/integrity protection: $requiredText"
