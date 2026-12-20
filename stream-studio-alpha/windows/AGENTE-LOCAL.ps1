@@ -294,6 +294,189 @@ function Get-SourceProgress([object]$Entry) {
     }
 }
 
+function Get-MediaMtxPathHealth([string]$SourceId) {
+    $result = [ordered]@{
+        checked = $false
+        ready = $false
+        readerCount = 0
+        tracks = @()
+        bytesReceived = 0L
+        error = $null
+    }
+    try {
+        if ($SourceId -notmatch '^src-[0-9a-f]{20}    $items = New-Object 'System.Collections.Generic.List[object]'
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        $entry = $activeStreams[$sourceId]
+        $entry.Process.Refresh()
+        $progress = Get-SourceProgress -Entry $entry
+        $hasFreshOutput = $progress -and $progress.ageSeconds -le 8 -and (
+            $entry.Kind -notin @('window','camera') -or
+            ($null -ne $progress.frame -and $progress.frame -gt 0)
+        )
+        $startedAt = [DateTime]::MinValue
+        $startedAtValid = [DateTime]::TryParse(
+            [string]$entry.StartedAtUtc,
+            [System.Globalization.CultureInfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::AssumeUniversal,
+            [ref]$startedAt
+        )
+        $startupAgeSeconds = if ($startedAtValid) {
+            [math]::Max(0, ((Get-Date).ToUniversalTime() - $startedAt.ToUniversalTime()).TotalSeconds)
+        } else {
+            86400
+        }
+        # Keep a live but silent worker controllable: "starting" is temporary,
+        # while "stalled" means its process survived but media progress went stale.
+        $state = Get-MultiLikeSourceState -ProcessExited $entry.Process.HasExited -HasFreshOutput ([bool]$hasFreshOutput) -StartupAgeSeconds ([int][math]::Floor($startupAgeSeconds))
+        $mediaServer = Get-MediaMtxPathHealth -SourceId $entry.SourceId
+        $exitCode = $null
+        if ($entry.Process.HasExited) { $exitCode = $entry.Process.ExitCode }
+        $items.Add([ordered]@{
+            sourceId = $entry.SourceId
+            kind = $entry.Kind
+            displayName = $entry.DisplayName
+            captureProfile = $entry.CaptureProfile
+            captureFps = $entry.CaptureFps
+            captureHeight = $entry.CaptureHeight
+            captureVideoBitrateKbps = $entry.CaptureVideoBitrateKbps
+            captureBackend = $entry.CaptureBackend
+            captureProcessing = $entry.ProcessingBackend
+            state = $state
+            processId = $entry.Process.Id
+            exitCode = $exitCode
+            startedAtUtc = $entry.StartedAtUtc
+            streamUrl = $entry.StreamUrl
+            progress = $progress
+            mediaServerChecked = [bool]$mediaServer.checked
+            mediaServerReady = [bool]$mediaServer.ready
+            mediaServerReaderCount = [int]$mediaServer.readerCount
+            mediaServerTracks = @($mediaServer.tracks)
+            mediaServerBytesReceived = [long]$mediaServer.bytesReceived
+            mediaServerError = $mediaServer.error
+        })
+    }
+    return @{ schemaVersion = 1; streams = $items.ToArray() }
+}
+
+$listener.Start()
+Write-Output "MultiLike local agent listening on 127.0.0.1:$Port"
+
+try {
+    while ($true) {
+        $client = $listener.AcceptTcpClient()
+        try {
+            $client.ReceiveTimeout = 4000
+            $client.SendTimeout = 4000
+            $stream = $client.GetStream()
+            $request = Read-HttpRequest -Stream $stream
+            if (-not $request) { continue }
+
+            $status = 200
+            $reason = 'OK'
+            $response = @{ ok = $false; error = 'not_found' }
+
+            if ($request.Method -eq 'GET' -and $request.Path -eq '/v1/health') {
+                $response = @{ ok = $true; agent = 'multilike-windows'; apiVersion = 2; transport = 'adb-reverse-loopback'; videoEncoder = $videoEncoderStatus; videoProcessing = $qsvVppStatus; windowCaptureBackend = $WindowCaptureBackend }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/sources') {
+                try {
+                    $response = Get-SourceCatalog
+                }
+                catch {
+                    $status = 500
+                    $reason = 'Internal Server Error'
+                    $response = @{ ok = $false; error = 'source_catalog_unavailable' }
+                }
+            }
+            elseif ($request.Method -eq 'GET' -and $request.Path -eq '/v1/streams') {
+                $response = Get-ActiveStreams
+            }
+            elseif ($request.Method -eq 'POST' -and ($request.Path -eq '/v1/source/start' -or $request.Path -eq '/v1/source/stop')) {
+                try {
+                    $payload = $request.Body | ConvertFrom-Json -ErrorAction Stop
+                    $sourceId = [string]$payload.sourceId
+                    if ($request.Path -eq '/v1/source/start') {
+                        $captureProfile = if ($null -ne $payload.captureProfile) { [string]$payload.captureProfile } else { 'balanced' }
+                        $result = Start-SourceProcess -SourceId $sourceId -CaptureProfile $captureProfile
+                    }
+                    else {
+                        $result = Stop-SourceProcess -SourceId $sourceId
+                    }
+                    $status = $result.Status
+                    $reason = $result.Reason
+                    $response = $result.Body
+                }
+                catch {
+                    $status = 400
+                    $reason = 'Bad Request'
+                    $response = @{ ok = $false; error = 'invalid_request_body' }
+                }
+            }
+            else {
+                $status = if ($request.Method -eq 'GET' -or $request.Method -eq 'POST') { 404 } else { 405 }
+                $reason = if ($status -eq 404) { 'Not Found' } else { 'Method Not Allowed' }
+            }
+
+            $json = ConvertTo-Json -InputObject $response -Depth 8 -Compress
+            Send-HttpResponse -Stream $stream -Status $status -Reason $reason -Body $json
+        }
+        catch {
+            # A malformed or disconnected client does not stop the local agent.
+        }
+        finally {
+            if ($client) { $client.Close() }
+        }
+    }
+}
+finally {
+    foreach ($sourceId in @($activeStreams.Keys)) {
+        Stop-SourceWorkerProcess -Process $activeStreams[$sourceId].Process
+    }
+    $listener.Stop()
+}
+) {
+            $result.error = 'invalid_source_id'
+            return [pscustomobject]$result
+        }
+        $uri = 'http://127.0.0.1:9997/v3/paths/get/' + [Uri]::EscapeDataString($SourceId)
+        $request = [System.Net.HttpWebRequest]::Create($uri)
+        $request.Method = 'GET'
+        $request.Timeout = 650
+        $request.ReadWriteTimeout = 650
+        $request.Proxy = $null
+        $response = $request.GetResponse()
+        try {
+            $reader = New-Object System.IO.StreamReader($response.GetResponseStream())
+            try { $payload = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        }
+        finally { $response.Dispose() }
+
+        $path = $payload | ConvertFrom-Json -ErrorAction Stop
+        $result.checked = $true
+        $result.ready = [bool]$path.ready
+        $result.readerCount = @($path.readers).Count
+        $result.tracks = @($path.tracks | ForEach-Object { [string]$_ })
+        $result.bytesReceived = [long]$path.bytesReceived
+        return [pscustomobject]$result
+    }
+    catch [System.Net.WebException] {
+        $webError = $_.Exception
+        if ($webError.Response -and [int]$webError.Response.StatusCode -eq 404) {
+            $result.checked = $true
+            $result.error = 'path_not_ready'
+        }
+        else {
+            $result.error = 'api_unavailable'
+        }
+        if ($webError.Response) { $webError.Response.Dispose() }
+        return [pscustomobject]$result
+    }
+    catch {
+        $result.error = 'invalid_api_response'
+        return [pscustomobject]$result
+    }
+}
+
 function Get-ActiveStreams {
     $items = New-Object 'System.Collections.Generic.List[object]'
     foreach ($sourceId in @($activeStreams.Keys)) {
