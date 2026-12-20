@@ -34,7 +34,13 @@ internal data class PcActiveStream(
     val captureProfile: String,
     val progress: PcStreamProgress? = null,
     val captureBackend: String = "unknown",
-    val captureProcessing: String = "default"
+    val captureProcessing: String = "default",
+    val mediaServerChecked: Boolean = false,
+    val mediaServerReady: Boolean = false,
+    val mediaServerReaderCount: Int = 0,
+    val mediaServerTracks: List<String> = emptyList(),
+    val mediaServerBytesReceived: Long = 0L,
+    val mediaServerError: String? = null
 )
 
 internal data class PcSourceStartResult(
@@ -93,7 +99,20 @@ internal object PcAgentClient {
                         captureBackend = item.optString("captureBackend", "unknown")
                             .lowercase(java.util.Locale.ROOT),
                         captureProcessing = item.optString("captureProcessing", "default")
-                            .lowercase(java.util.Locale.ROOT)
+                            .lowercase(java.util.Locale.ROOT),
+                        mediaServerChecked = item.optBoolean("mediaServerChecked", false),
+                        mediaServerReady = item.optBoolean("mediaServerReady", false),
+                        mediaServerReaderCount = item.optInt("mediaServerReaderCount", 0).coerceAtLeast(0),
+                        mediaServerTracks = item.optJSONArray("mediaServerTracks")?.let { tracks ->
+                            buildList {
+                                for (trackIndex in 0 until tracks.length()) {
+                                    val value = tracks.optString(trackIndex).trim()
+                                    if (value.isNotEmpty()) add(value)
+                                }
+                            }
+                        }.orEmpty(),
+                        mediaServerBytesReceived = item.optLong("mediaServerBytesReceived", 0L).coerceAtLeast(0L),
+                        mediaServerError = item.optString("mediaServerError").takeIf { it.isNotBlank() && it != "null" }
                     )
                 )
             }
