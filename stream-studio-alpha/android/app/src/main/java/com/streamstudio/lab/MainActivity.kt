@@ -74,8 +74,6 @@ class MainActivity : Activity() {
             startActivity(Intent(this, SceneEditorActivity::class.java))
         }
 
-        addActionCard(
-            content,
         val statusPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
