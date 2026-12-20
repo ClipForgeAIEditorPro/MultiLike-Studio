@@ -132,11 +132,15 @@ try {
         'Expand-Archive',
         'multilike-capture-wgc.exe',
         'windows\tools',
-        '--version'
+        '--version',
+        'WGC es el método predeterminado'
     )) {
         if (-not $installerText.Contains($requiredText)) {
             throw "The WGC installer is missing required step: $requiredText"
         }
+    }
+    if ($installerText.Contains('INICIAR-SERVIDOR-LOCAL.cmd gdi')) {
+        throw 'The WGC installer must not advertise the disabled legacy GDI launcher argument.'
     }
     if (-not (Get-Content -LiteralPath $wgcLauncherPath -Raw).Contains('PREPARAR-WGC.ps1')) {
         throw 'The WGC double-click launcher must call PREPARAR-WGC.ps1.'
