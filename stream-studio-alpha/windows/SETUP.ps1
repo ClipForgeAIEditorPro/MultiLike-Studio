@@ -167,10 +167,10 @@ try {
 
     # Helper nativo WASAPI compilado por el workflow Core Windows.
     $audioHelper = Join-Path $toolsPath 'multilike-audio.exe'
-    Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe" $audioHelper 'Capturador de audio del sistema' 1024
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-audio.exe" $audioHelper 'Actualización del capturador de audio del sistema' 1024
     # WGC is the preferred capture path for DirectX/game windows.
     $wgcHelper = Join-Path $toolsPath 'multilike-capture-wgc.exe'
-    Download-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe" $wgcHelper 'Capturador de ventanas y juegos (WGC)' 1024
+    Update-PublishedAsset "$releaseBase/studio-core-windows-latest/multilike-capture-wgc.exe" $wgcHelper 'Actualización del capturador de ventanas y juegos (WGC)' 1024
     # Refresh the local control scripts so this setup also updates an existing installation.
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/server-only.ps1" (Join-Path $PSScriptRoot 'server-only.ps1') 'Controlador del servidor local' 1024
     Update-PublishedAsset "$releaseBase/studio-core-windows-latest/mediamtx.yml" (Join-Path $PSScriptRoot 'mediamtx.yml') 'Configuración del servidor MediaMTX' 100
