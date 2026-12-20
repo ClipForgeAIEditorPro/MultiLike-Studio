@@ -1,7 +1,9 @@
 package com.streamstudio.lab
 
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.os.Build
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -11,7 +13,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.media3.common.C
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -44,6 +46,9 @@ class TikTokOutputActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyImmersiveMode()
+        val keepAlive = Intent(this, TikTokOutputKeepAliveService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(keepAlive)
+        else startService(keepAlive)
 
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         canvas = FrameLayout(this).apply {
@@ -132,7 +137,9 @@ class TikTokOutputActivity : Activity() {
                     )
                     return@runOnUiThread
                 }
-                renderPlan(plan)
+                root.post {
+                    if (!isFinishing && !isDestroyed) renderPlan(plan)
+                }
             }
         }
     }
@@ -211,7 +218,7 @@ class TikTokOutputActivity : Activity() {
             false
         ) as PlayerView
         playerView.useController = false
-        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
         playerView.setShutterBackgroundColor(Color.BLACK)
         playerView.setBackgroundColor(Color.BLACK)
         frame.addView(
@@ -238,12 +245,23 @@ class TikTokOutputActivity : Activity() {
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
             .build()
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long
+            ) {
+                if (readySourceIds.add(item.stream.sourceId) &&
+                    readySourceIds.size >= expectedVideoCount
+                ) {
+                    status.visibility = View.GONE
+                }
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY && readySourceIds.add(item.stream.sourceId)) {
-                    if (readySourceIds.size >= expectedVideoCount) {
-                        status.visibility = View.GONE
-                    }
+                if (playbackState == Player.STATE_BUFFERING) {
+                    showStatus("Recibiendo vídeo de la laptop…")
                 }
             }
 
@@ -297,6 +315,7 @@ class TikTokOutputActivity : Activity() {
         }
         videoPlayers.clear()
         worker.shutdownNow()
+        stopService(Intent(this, TikTokOutputKeepAliveService::class.java))
         super.onDestroy()
     }
 }
