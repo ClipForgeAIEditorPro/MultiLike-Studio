@@ -93,7 +93,10 @@ jobs:
             'stream-studio-alpha/windows/CaptureProgress.psm1',
             'stream-studio-alpha/windows/CaptureWgcPipeline.psm1',
             'stream-studio-alpha/windows/SourceCatalog.psm1',
-            'stream-studio-alpha/windows/VideoEncoderCapability.psm1'
+            'stream-studio-alpha/windows/VideoEncoderCapability.psm1',
+            'stream-studio-alpha/windows/FUENTES.ps1',
+            'stream-studio-alpha/windows/PREPARAR-WGC.ps1',
+            'stream-studio-alpha/windows/PREPARAR-WGC.cmd'
           )
           foreach ($asset in $assets) {
             if (-not (Test-Path -LiteralPath $asset)) { throw "Missing release asset: $asset" }
