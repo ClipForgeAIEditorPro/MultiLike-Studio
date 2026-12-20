@@ -7,6 +7,8 @@ import android.os.Build
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -33,6 +35,17 @@ class TikTokOutputActivity : Activity() {
     private val videoPlayers = mutableListOf<Pair<PlayerView, ExoPlayer>>()
     private val audioPlayers = mutableListOf<LaptopRtspAudioPlaybackReceiver>()
     private val readySourceIds = mutableSetOf<String>()
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var currentPlan: TikTokOutputPlan? = null
+    private val firstFrameWatchdog = Runnable {
+        val plan = currentPlan ?: return@Runnable
+        if (readySourceIds.size >= expectedVideoCount) return@Runnable
+        val missing = plan.videoLayers.filterNot { readySourceIds.contains(it.stream.sourceId) }
+        val details = missing.joinToString(" · ") {
+            it.stream.displayName + ": " + TikTokOutputDiagnostics.describe(it.stream)
+        }
+        showStatus("Sin primer fotograma confirmado en Android. $details")
+    }
     private lateinit var root: FrameLayout
     private lateinit var canvas: FrameLayout
     private lateinit var status: TextView
@@ -151,7 +164,10 @@ class TikTokOutputActivity : Activity() {
 
     private fun renderPlan(plan: TikTokOutputPlan) {
         expectedVideoCount = plan.videoLayers.size
+        currentPlan = plan
         readySourceIds.clear()
+        uiHandler.removeCallbacks(firstFrameWatchdog)
+        uiHandler.postDelayed(firstFrameWatchdog, 10_000L)
         val canvasSize = sizePortraitCanvas()
         if (canvasSize == null) {
             showStatus("No se pudo calcular el lienzo vertical de salida.")
@@ -274,9 +290,12 @@ class TikTokOutputActivity : Activity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                uiHandler.removeCallbacks(firstFrameWatchdog)
                 showStatus(
                     "No llega ${item.stream.displayName}: " +
-                        (error.message ?: error.errorCodeName).take(150)
+                        error.errorCodeName + " · " +
+                        (error.message ?: "sin detalle").take(120) + " · " +
+                        TikTokOutputDiagnostics.describe(item.stream)
                 )
             }
         })
@@ -314,6 +333,7 @@ class TikTokOutputActivity : Activity() {
             runCatching { player.release() }
         }
         videoPlayers.clear()
+        uiHandler.removeCallbacks(firstFrameWatchdog)
         worker.shutdownNow()
         stopService(Intent(this, TikTokOutputKeepAliveService::class.java))
         super.onDestroy()
