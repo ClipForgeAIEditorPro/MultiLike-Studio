@@ -38,6 +38,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
@@ -268,7 +269,7 @@ class SceneEditorActivity : Activity() {
         }
 
         root.addView(label("MULTILIKE · ESCENA", 13f, Color.rgb(72, 207, 231)))
-        root.addView(label("Organiza tu directo", 25f))
+        root.addView(label("Construye tu escena vertical", 25f))
         root.addView(label(
             "Organiza el juego y la webcam en una escena vertical 9:16. Arrastra las capas, pellizca para cambiar el tamaño y guarda el resultado.",
             13f,
@@ -1323,19 +1324,33 @@ class SceneEditorActivity : Activity() {
             .build()
         playerView.player = player
 
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long
+            ) {
+                stateLabel.text = "Primer fotograma recibido en Android"
+                stateLabel.setTextColor(Color.rgb(91, 214, 159))
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                stateLabel.text = when (playbackState) {
-                    Player.STATE_BUFFERING -> "Conectando señal…"
-                    Player.STATE_READY -> "Señal recibida"
-                    Player.STATE_ENDED -> "Señal finalizada"
-                    else -> "Preparando…"
+                if (playbackState == Player.STATE_BUFFERING) {
+                    stateLabel.text = "Conectando RTSP por USB…"
+                } else if (playbackState == Player.STATE_READY) {
+                    stateLabel.text = "Decodificador listo · esperando primer fotograma"
+                } else if (playbackState == Player.STATE_ENDED) {
+                    stateLabel.text = "Señal finalizada"
+                } else if (playbackState == Player.STATE_IDLE) {
+                    stateLabel.text = "Preparando receptor…"
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                stateLabel.text = "Error de señal"
-                status.text = "No se pudo recibir " + stream.displayName + ": " + (error.message ?: error.errorCodeName)
+                stateLabel.text = "Fallo de recepción"
+                status.text = "Android no pudo recibir " + stream.displayName + " por RTSP: " +
+                    error.errorCodeName + " · " + (error.message ?: "sin detalle").take(160)
             }
         })
 
