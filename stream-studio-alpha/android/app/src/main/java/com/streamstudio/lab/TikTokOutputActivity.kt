@@ -309,15 +309,12 @@ class TikTokOutputActivity : Activity() {
                 output: Any,
                 renderTimeMs: Long
             ) {
-                if (readySourceIds.add(item.stream.sourceId) &&
-                    readySourceIds.size >= expectedVideoCount
-                ) {
-                    retryCallbacks.remove(item.stream.sourceId)?.let(uiHandler::removeCallbacks)
-                    retryAttempts.remove(item.stream.sourceId)
+                readySourceIds.add(item.stream.sourceId)
+                retryCallbacks.remove(item.stream.sourceId)?.let(uiHandler::removeCallbacks)
+                retryAttempts.remove(item.stream.sourceId)
+                if (readySourceIds.size >= expectedVideoCount) {
+                    uiHandler.removeCallbacks(firstFrameWatchdog)
                     status.visibility = View.GONE
-                } else {
-                    retryCallbacks.remove(item.stream.sourceId)?.let(uiHandler::removeCallbacks)
-                    retryAttempts.remove(item.stream.sourceId)
                 }
             }
         })
