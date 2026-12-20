@@ -195,97 +195,12 @@ try {
     Update-PublishedAsset "$releaseBase/studio-core-android-latest/app-debug.apk" $apkPath 'APK actualizado de MultiLike Studio' 1000000
     Update-PublishedAsset "$releaseBase/studio-core-android-latest/SHA256SUMS.txt" $apkChecksumPath 'Checksum del APK Android' 64
     $checksumLine = Get-Content -LiteralPath $apkChecksumPath |
-        Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+\*?app-debug\.apk
-    # Verifica procesos nativos sin Select-Object en la salida: cortar stdout/stderr
-    # antes de que FFmpeg termine puede provocar un código de salida falso.
-    $ffmpegVersionResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -version'
-    if ($ffmpegVersionResult.ExitCode -ne 0) {
-        throw ("FFmpeg está presente, pero Windows no pudo ejecutarlo correctamente. " + $ffmpegVersionResult.StandardError + $ffmpegVersionResult.StandardOutput)
-    }
-    $ffmpegVersion = ($ffmpegVersionResult.StandardOutput -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -First 1)
-    $encoderResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -encoders'
-    if ($encoderResult.ExitCode -ne 0) { throw ("No se pudo consultar los encoders de FFmpeg. " + $encoderResult.StandardError) }
-    $encoderList = $encoderResult.StandardOutput + $encoderResult.StandardError
-    $deviceResult = Invoke-MultiLikeNativeProcess -FilePath $ffmpeg -Arguments '-hide_banner -devices'
-    if ($deviceResult.ExitCode -ne 0) { throw ("No se pudo consultar los dispositivos de FFmpeg. " + $deviceResult.StandardError) }
-    $deviceList = $deviceResult.StandardOutput + $deviceResult.StandardError
-    if ($encoderList -notmatch 'h264_qsv') { throw 'El FFmpeg instalado no incluye el encoder h264_qsv.' }
-    if ($deviceList -notmatch 'gdigrab') { throw 'El FFmpeg instalado no incluye el dispositivo de captura GDI (gdigrab).' }
-    $mtxResult = Invoke-MultiLikeNativeProcess -FilePath $mediamtx -Arguments '--version'
-    if ($mtxResult.ExitCode -ne 0) { throw ("MediaMTX no superó la comprobación de ejecución. " + $mtxResult.StandardError) }
-    $mtxVersion = $mtxResult.StandardOutput + $mtxResult.StandardError
-    $adbVersionResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments 'version'
-    if ($adbVersionResult.ExitCode -ne 0) { throw ("ADB no superó la comprobación de ejecución. " + $adbVersionResult.StandardError) }
-    $adbVersion = ($adbVersionResult.StandardOutput -split '[\r\n]+' | Where-Object { $_.Trim() } | Select-Object -First 1)
-
-    Write-Host ''
-    Write-Host 'Probando Intel Quick Sync con 30 fotogramas...'
-    $qsvOutput = & $ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=1280x720:rate=30' -frames:v 30 -vf format=nv12 -c:v h264_qsv -f null NUL 2>&1 | Out-String
-    $qsvOk = ($LASTEXITCODE -eq 0)
-    if ($qsvOk) {
-        Write-Host 'Quick Sync respondió correctamente.' -ForegroundColor Green
-    } else {
-        Write-Warning 'Quick Sync no pasó la prueba. La instalación terminó, pero no inicies capturas de vídeo hasta revisar el controlador Intel.'
-        $qsvOutput | Set-Content -LiteralPath (Join-Path $downloadsPath 'qsv-error.txt') -Encoding UTF8
-    }
-
-    # ADB can print a normal daemon-start banner to stderr on first use.
-    # Launch it through ProcessStartInfo so PowerShell 5.1 does not promote that banner to an error.
-    $adbDevicesResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments 'devices'
-    if ($adbDevicesResult.ExitCode -ne 0) {
-        throw ("ADB no pudo consultar los dispositivos. " + $adbDevicesResult.StandardError)
-    }
-
-    $deviceOutput = @($adbDevicesResult.StandardOutput -split '[\r\n]+')
-    # Only entries whose state is exactly "device" are authorized and ready.
-    $deviceLines = @($deviceOutput | Where-Object { $_ -match '^\S+\s+device$' })
-    if ($deviceLines.Count -eq 1) {
-        Write-Host ''
-        Write-Host 'Instalando MultiLike Studio en el teléfono conectado...'
-        $quotedApkPath = '"' + $apkPath.Replace('"','\"') + '"'
-        $adbInstallResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments ("install -r " + $quotedApkPath)
-        if ($adbInstallResult.ExitCode -ne 0) {
-            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallResult.StandardError + $adbInstallResult.StandardOutput)
-        }
-        Write-Host $adbInstallResult.StandardOutput
-        Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
-    } elseif ($deviceLines.Count -gt 1) {
-        Write-Warning 'Hay más de un teléfono autorizado. El APK quedó descargado; no se eligió ningún dispositivo.'
-    } else {
-        Write-Host 'No hay un teléfono Android autorizado por USB. El APK quedó en windows\downloads\MultiLike-Studio.apk.'
-        Write-Host 'Conecta el Motorola, acepta la autorización de depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
-    }
-
-    Write-Host ''
-    Write-Host 'PREPARACIÓN COMPLETADA' -ForegroundColor Green
-    Write-Host '1. Conecta el Motorola por USB y autoriza la depuración.'
-    Write-Host '2. Ejecuta INICIAR-SERVIDOR-LOCAL.cmd y mantén esa ventana abierta.'
-    Write-Host '3. En el teléfono abre MultiLike Studio > Fuentes de mi laptop > Actualizar fuentes y estados.'
-    Write-Host 'El enlace PC-móvil es USB local. No se configura nube, hosting ni puertos del router.'
-    Write-Host ("FFmpeg: " + $ffmpegVersion)
-    Write-Host ("ADB: " + $adbVersion)
-    Write-Host ("MediaMTX: " + (($mtxVersion -split [Environment]::NewLine | Select-Object -First 1)))
-    Write-Host ("Captura de juegos: " + $wgcVersion)
-    Write-Host ("APK: " + $apkPath)
-    if (-not $qsvOk) { Write-Warning 'Pendiente: corregir Quick Sync antes de validar vídeo en tiempo real.' }
-}
-catch {
-    Write-Host ''
-    Write-Host ('PREPARACIÓN INCOMPLETA: ' + $_.Exception.Message) -ForegroundColor Red
-    Write-Host 'La instalación no modifica main ni elimina el código del proyecto.'
-    exit 1
-}
-finally {
-    if (Test-Path -LiteralPath $tempRoot) {
-        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
-    }
-}
- } |
+        Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+\*?app-debug\.apk$' } |
         Select-Object -First 1
     if (-not $checksumLine) {
         throw 'El release Android no incluye un SHA-256 válido para app-debug.apk.'
     }
-    $expectedApkHash = ([regex]::Match($checksumLine, '^([0-9a-fA-F]{64})')).Groups[1].Value.ToLowerInvariant()
+    $expectedApkHash = ($checksumLine -split '\s+')[0].ToLowerInvariant()
     $actualApkHash = (Get-FileHash -LiteralPath $apkPath -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualApkHash -ne $expectedApkHash) {
         throw 'El SHA-256 del APK no coincide con el publicado. No se instalará el archivo.'
