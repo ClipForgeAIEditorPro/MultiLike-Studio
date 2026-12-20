@@ -249,17 +249,64 @@ try {
 
     $deviceOutput = @($adbDevicesResult.StandardOutput -split '[\r\n]+')
     # Only entries whose state is exactly "device" are authorized and ready.
-    $deviceLines = @($deviceOutput | Where-Object { $_ -match '^\S+\s+device$' })
+    $deviceLines = @($deviceOutput | Where-Object { $_ -match '^\S+\s+device        Write-Warning 'Hay más de un teléfono autorizado. El APK quedó descargado; no se eligió ningún dispositivo.'
+    } else {
+        Write-Host 'No hay un teléfono Android autorizado por USB. El APK quedó en windows\downloads\MultiLike-Studio.apk.'
+        Write-Host 'Conecta el Motorola, acepta la autorización de depuración USB y vuelve a ejecutar SETUP.cmd para instalarlo.'
+    }
+
+    Write-Host ''
+    Write-Host 'PREPARACIÓN COMPLETADA' -ForegroundColor Green
+    Write-Host '1. Conecta el Motorola por USB y autoriza la depuración.'
+    Write-Host '2. Ejecuta INICIAR-SERVIDOR-LOCAL.cmd y mantén esa ventana abierta.'
+    Write-Host '3. En el teléfono abre MultiLike Studio > Fuentes de mi laptop > Actualizar fuentes y estados.'
+    Write-Host 'El enlace PC-móvil es USB local. No se configura nube, hosting ni puertos del router.'
+    Write-Host ("FFmpeg: " + $ffmpegVersion)
+    Write-Host ("ADB: " + $adbVersion)
+    Write-Host ("MediaMTX: " + (($mtxVersion -split [Environment]::NewLine | Select-Object -First 1)))
+    Write-Host ("Captura de juegos: " + $wgcVersion)
+    Write-Host ("APK: " + $apkPath)
+    if ($apkInstallStatus -eq 'signature_mismatch') {
+        Write-Warning 'APK nuevo preparado, pero no instalado para proteger los datos de la aplicación anterior.'
+    }
+    if (-not $qsvOk) { Write-Warning 'Pendiente: corregir Quick Sync antes de validar vídeo en tiempo real.' }
+}
+catch {
+    Write-Host ''
+    Write-Host ('PREPARACIÓN INCOMPLETA: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host 'La instalación no modifica main ni elimina el código del proyecto.'
+    exit 1
+}
+finally {
+    if (Test-Path -LiteralPath $tempRoot) {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+ })
+    $apkInstallStatus = 'not_installed'
     if ($deviceLines.Count -eq 1) {
         Write-Host ''
         Write-Host 'Instalando MultiLike Studio en el teléfono conectado...'
         $quotedApkPath = '"' + $apkPath.Replace('"','\"') + '"'
         $adbInstallResult = Invoke-MultiLikeNativeProcess -FilePath $adb -Arguments ("install -r " + $quotedApkPath)
         if ($adbInstallResult.ExitCode -ne 0) {
-            throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $adbInstallResult.StandardError + $adbInstallResult.StandardOutput)
+            $installOutput = $adbInstallResult.StandardError + $adbInstallResult.StandardOutput
+            if ($installOutput -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') {
+                # CI debug signing keys can differ between runs. Preserve the current app
+                # and its saved scenes; never silently uninstall to force an update.
+                $apkInstallStatus = 'signature_mismatch'
+                Write-Warning 'Android rechazó la actualización porque la firma del APK nuevo no coincide con la instalada.'
+                Write-Host 'No se desinstaló la aplicación anterior ni se borraron tus escenas y ajustes.'
+                Write-Host 'El APK nuevo verificado quedó en windows\downloads\MultiLike-Studio.apk.'
+                Write-Host 'Para cambiar de firma, respalda tus escenas, desinstala manualmente la versión anterior e instala este APK.'
+            } else {
+                throw ("ADB encontró el teléfono, pero no pudo instalar el APK. " + $installOutput)
+            }
+        } else {
+            $apkInstallStatus = 'installed'
+            Write-Host $adbInstallResult.StandardOutput
+            Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
         }
-        Write-Host $adbInstallResult.StandardOutput
-        Write-Host 'APK instalado correctamente en el teléfono.' -ForegroundColor Green
     } elseif ($deviceLines.Count -gt 1) {
         Write-Warning 'Hay más de un teléfono autorizado. El APK quedó descargado; no se eligió ningún dispositivo.'
     } else {
