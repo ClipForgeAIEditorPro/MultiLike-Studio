@@ -64,7 +64,6 @@ if ($launcherScript.Contains('if /I "%~1"=="gdi" goto launch_server')) {
 if (-not $serverScript.Contains("WindowCaptureBackend = 'wgc'")) {
     throw 'The local server script must default to WGC.'
 }
-if ($config -match '(?m)^\s*rtmp:\s*true\s*
-) { throw 'RTMP must remain disabled; TikTok owns publishing.' }
+if ($config.Contains('rtmp: true')) { throw 'RTMP must remain disabled; TikTok owns publishing.' }
 if ($serverScript -match '1935|rtmpListeners|rtmpOwners') { throw 'The Windows source bridge must not create or reserve an RTMP tunnel.' }
 Write-Host 'MediaMTX RTSP-only startup, WGC-by-default launcher, diagnostics and package tests passed.'
