@@ -23,7 +23,7 @@ import java.io.Closeable
 internal class LaptopRtspAudioPlaybackReceiver(
     context: Context,
     val sourceKind: String,
-    streamUrl: String,
+    private val streamUrl: String,
     initialVolume: Float,
     onError: (String) -> Unit = {}
 ) : Closeable {
