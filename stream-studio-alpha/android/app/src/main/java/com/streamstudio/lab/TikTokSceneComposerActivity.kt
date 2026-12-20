@@ -107,6 +107,7 @@ class TikTokSceneComposerActivity : Activity() {
     private var selectedSourceId: String? = null
     private var bindingControls = false
     private var loading = false
+    private var refreshAfterSourcePicker = false
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).roundToInt()
@@ -235,6 +236,7 @@ class TikTokSceneComposerActivity : Activity() {
         ).apply { topMargin = dp(5) })
 
         root.addView(actionButton("Abrir fuentes de la laptop") {
+            refreshAfterSourcePicker = true
             startActivity(Intent(this, PcSourcesActivity::class.java))
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42)
@@ -897,7 +899,10 @@ class TikTokSceneComposerActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::canvas.isInitialized && previews.isEmpty() && !loading) refreshSources()
+        if (::canvas.isInitialized && !loading && (previews.isEmpty() || refreshAfterSourcePicker)) {
+            refreshAfterSourcePicker = false
+            refreshSources()
+        }
     }
 
     override fun onDestroy() {
