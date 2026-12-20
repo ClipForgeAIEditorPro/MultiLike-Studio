@@ -1,0 +1,302 @@
+package com.streamstudio.lab
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import java.util.concurrent.Executors
+import kotlin.math.roundToInt
+
+@UnstableApi
+class TikTokOutputActivity : Activity() {
+    private val worker = Executors.newSingleThreadExecutor()
+    private val videoPlayers = mutableListOf<Pair<PlayerView, ExoPlayer>>()
+    private val audioPlayers = mutableListOf<LaptopRtspAudioPlaybackReceiver>()
+    private val readySourceIds = mutableSetOf<String>()
+    private lateinit var root: FrameLayout
+    private lateinit var canvas: FrameLayout
+    private lateinit var status: TextView
+    private var expectedVideoCount = 0
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).roundToInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyImmersiveMode()
+
+        root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        canvas = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+            contentDescription = "Salida vertical 9:16 para compartir en TikTok LIVE"
+        }
+        root.addView(canvas, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+
+        status = TextView(this).apply {
+            text = "Conectando con las fuentes USB…"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xD9000000.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        root.addView(
+            status,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        setContentView(root)
+        loadOutputPlan()
+    }
+
+    private fun applyImmersiveMode() {
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveMode()
+    }
+
+    private fun loadOutputPlan() {
+        status.text = "Comprobando vídeo y audio de la laptop…"
+        worker.execute {
+            val result = runCatching {
+                val streams = PcAgentClient.fetchStreams()
+                val preferences = getSharedPreferences("scene-layout", MODE_PRIVATE)
+                val presets = preferences.getString("scene_presets_v1", null)
+                    ?.let { runCatching { ScenePresetStore.decode(it) }.getOrNull() }
+                    .orEmpty()
+                val activePresetId = preferences.getString("active_scene_preset_id", "").orEmpty()
+                val activePreset = presets.firstOrNull { it.id == activePresetId }
+                val storedCompositions = preferences.getString("scene_canvas_compositions_v2", null)
+                    ?.let {
+                        runCatching { ScenePresetStore.decodeCanvasCompositionsJson(it) }.getOrNull()
+                    }
+                TikTokOutputPolicy.buildPlan(
+                    streams = streams,
+                    storedCompositions = storedCompositions,
+                    activePreset = activePreset,
+                    microphoneVolumePercent = preferences.getInt(
+                        "volume_microphone",
+                        activePreset?.microphoneVolumePercent ?: 100
+                    ),
+                    systemAudioVolumePercent = preferences.getInt(
+                        "volume_system_audio",
+                        activePreset?.systemAudioVolumePercent ?: 100
+                    )
+                )
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val plan = result.getOrNull()
+                if (plan == null) {
+                    showStatus(
+                        result.exceptionOrNull()?.message
+                            ?: "No hay vídeo activo. Regresa al editor y activa el juego o la webcam."
+                    )
+                    return@runOnUiThread
+                }
+                renderPlan(plan)
+            }
+        }
+    }
+
+    private fun showStatus(message: String) {
+        status.text = message
+        status.visibility = View.VISIBLE
+    }
+
+    private fun renderPlan(plan: TikTokOutputPlan) {
+        expectedVideoCount = plan.videoLayers.size
+        readySourceIds.clear()
+        val canvasSize = sizePortraitCanvas()
+        if (canvasSize == null) {
+            showStatus("No se pudo calcular el lienzo vertical de salida.")
+            return
+        }
+        plan.videoLayers.forEachIndexed { index, item ->
+            addVideoLayer(item, index, canvasSize.first, canvasSize.second)
+        }
+        plan.audioSources.forEach { source ->
+            val volume = when (source.kind) {
+                "microphone" -> plan.microphoneVolume
+                "system_audio" -> plan.systemAudioVolume
+                else -> 0f
+            }
+            runCatching {
+                LaptopRtspAudioPlaybackReceiver(
+                    context = this,
+                    sourceKind = source.kind,
+                    streamUrl = source.streamUrl,
+                    initialVolume = volume
+                ) { error ->
+                    runOnUiThread {
+                        showStatus("Audio ${source.displayName}: " + error.take(110))
+                    }
+                }.also(audioPlayers::add)
+            }.onFailure {
+                showStatus("No se pudo iniciar el audio ${source.displayName}: " +
+                    (it.message ?: "error"))
+            }
+        }
+    }
+
+    private fun sizePortraitCanvas(): Pair<Int, Int>? {
+        val availableWidth = root.width
+        val availableHeight = root.height
+        if (availableWidth <= 0 || availableHeight <= 0) return null
+        val ratio = SceneCanvasProfile.PORTRAIT_9_16.aspectRatio
+        val width = minOf(availableWidth, (availableHeight * ratio).roundToInt()).coerceAtLeast(1)
+        val height = (width / ratio).roundToInt().coerceAtLeast(1)
+        canvas.layoutParams = FrameLayout.LayoutParams(width, height, Gravity.CENTER)
+        return width to height
+    }
+
+    private fun addVideoLayer(
+        item: TikTokOutputLayer,
+        index: Int,
+        canvasWidth: Int,
+        canvasHeight: Int
+    ) {
+        val layer = item.layout
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToPadding = true
+            alpha = layer.opacity
+            visibility = if (layer.visible) View.VISIBLE else View.INVISIBLE
+            rotation = layer.rotationDegrees.toFloat()
+            elevation = (index + 1) * dp(2).toFloat()
+            contentDescription = "Fuente ${item.stream.displayName}"
+        }
+        val playerView = layoutInflater.inflate(
+            R.layout.view_tiktok_output_player,
+            frame,
+            false
+        ) as PlayerView
+        playerView.useController = false
+        playerView.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+        playerView.setShutterBackgroundColor(Color.BLACK)
+        playerView.setBackgroundColor(Color.BLACK)
+        frame.addView(
+            playerView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val player = ExoPlayer.Builder(this)
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(250, 900, 100, 200)
+                    .build()
+            )
+            .build()
+        val crop = SceneCanvasCropTransformation(
+            SceneCanvasProfile.PORTRAIT_9_16,
+            layer
+        )
+        player.setVideoEffects(listOf(crop))
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY && readySourceIds.add(item.stream.sourceId)) {
+                    if (readySourceIds.size >= expectedVideoCount) {
+                        status.visibility = View.GONE
+                    }
+                }
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val aspect = videoSize.width.toFloat() *
+                        videoSize.pixelWidthHeightRatio / videoSize.height.toFloat()
+                    crop.updateSourceAspectRatio(aspect)
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                showStatus(
+                    "No llega ${item.stream.displayName}: " +
+                        (error.message ?: error.errorCodeName).take(150)
+                )
+            }
+        })
+        playerView.player = player
+        player.setMediaSource(
+            RtspMediaSource.Factory()
+                .setForceUseRtpTcp(true)
+                .createMediaSource(MediaItem.fromUri(item.stream.streamUrl))
+        )
+        player.prepare()
+        player.playWhenReady = true
+        videoPlayers += playerView to player
+
+        val params = FrameLayout.LayoutParams(
+            (canvasWidth * layer.width).roundToInt().coerceAtLeast(1),
+            (canvasHeight * layer.height).roundToInt().coerceAtLeast(1)
+        )
+        params.leftMargin = (canvasWidth * layer.x).roundToInt()
+        params.topMargin = (canvasHeight * layer.y).roundToInt()
+        canvas.addView(frame, params)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyImmersiveMode()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onDestroy() {
+        audioPlayers.forEach { runCatching { it.close() } }
+        audioPlayers.clear()
+        videoPlayers.forEach { (view, player) ->
+            view.player = null
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        videoPlayers.clear()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+}
