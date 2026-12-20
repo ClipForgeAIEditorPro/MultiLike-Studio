@@ -142,7 +142,28 @@ try {
         throw 'The WGC double-click launcher must call PREPARAR-WGC.ps1.'
     }
 
-    Write-Host 'Local agent API integration tests passed.'
+    # The Windows installer must refresh (not preserve) the latest Android lab APK
+    # and reject it before installation if the published SHA-256 does not match.
+    $setupPath = Join-Path $PSScriptRoot 'SETUP.ps1'
+    $setupText = Get-Content -LiteralPath $setupPath -Raw
+    foreach ($requiredText in @(
+        'studio-core-android-latest/app-debug.apk',
+        'studio-core-android-latest/SHA256SUMS.txt',
+        'Update-PublishedAsset',
+        'Get-FileHash -LiteralPath $apkPath -Algorithm SHA256',
+        'El SHA-256 del APK no coincide'
+    )) {
+        if (-not $setupText.Contains($requiredText)) {
+            throw "The Windows setup is missing APK update/integrity protection: $requiredText"
+        }
+    }
+    foreach ($requiredAsset in @('FUENTES.ps1','PREPARAR-WGC.ps1','PREPARAR-WGC.cmd')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $requiredAsset))) {
+            throw "The Windows package is missing runtime asset: $requiredAsset"
+        }
+    }
+
+    Write-Host 'Local agent API and installer integration tests passed.'
 }
 finally {
     if ($wgcAgentProcess -and -not $wgcAgentProcess.HasExited) {
