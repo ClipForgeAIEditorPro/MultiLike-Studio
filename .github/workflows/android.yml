@@ -46,7 +46,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          apk="stream-studio-alpha/android/stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk"
+          apk="stream-studio-alpha/android/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$apk"
           mkdir -p "$RUNNER_TEMP/multilike-apk"
           cp "$apk" "$RUNNER_TEMP/multilike-apk/app-debug.apk"
