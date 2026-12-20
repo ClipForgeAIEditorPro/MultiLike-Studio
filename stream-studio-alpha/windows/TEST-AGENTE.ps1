@@ -167,7 +167,7 @@ try {
     if ($setupText -match '(?i)adb\s+uninstall') {
         throw 'Windows setup must never uninstall the existing Android app or erase its data automatically.'
     }
-    foreach ($requiredAsset in @('FUENTES.ps1','PREPARAR-WGC.ps1','PREPARAR-WGC.cmd')) {
+    foreach ($requiredAsset in @('SETUP.ps1','SETUP.cmd','FUENTES.ps1','PREPARAR-WGC.ps1','PREPARAR-WGC.cmd')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $requiredAsset))) {
             throw "The Windows package is missing runtime asset: $requiredAsset"
         }
